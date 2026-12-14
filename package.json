@@ -1,0 +1,37 @@
+{
+  "name": "auditgate-for-jira",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && npm run check:manifest",
+    "check:manifest": "node scripts/check-manifest.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@forge/api": "^8.6.0",
+    "@forge/bridge": "^7.5.0",
+    "@forge/kvs": "^2.1.4",
+    "@forge/react": "^12.6.1",
+    "@forge/resolver": "^2.0.2",
+    "react": "^18.3.1"
+  },
+  "devDependencies": {
+    "@forge/manifest": "^13.10.0",
+    "@types/node": "^24.19.5",
+    "@types/react": "^18.3.32",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2",
+    "yaml": "^2.9.1"
+  },
+  "overrides": {
+    "prosemirror-view": "1.42.3",
+    "css-what": "8.1.0",
+    "glob": "14.0.6",
+    "minimatch": "11.0.13"
+  }
+}
