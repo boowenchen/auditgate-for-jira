@@ -2,7 +2,7 @@
 
 A Jira-only Forge app for reviewing payment changes and incidents before release. The **AuditGate Compliance** issue panel, **AuditGate Control Room** project page, Rovo agent and MCP tools use the same control engine and project ledger.
 
-[Judge walkthrough](JUDGES.md) · [External MCP skill](SKILL.md) · [Packaged Rovo skill](skills/auditgate/SKILL.md)
+[Demo video (1080p)](https://youtu.be/6IS799EfRSM) · [Devpost](https://devpost.com/software/auditgate-for-jira) · [Judge walkthrough](JUDGES.md) · [External MCP skill](SKILL.md) · [Packaged Rovo skill](skills/auditgate/SKILL.md)
 
 ## Local checks
 
