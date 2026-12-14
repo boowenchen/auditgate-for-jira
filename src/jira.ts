@@ -11,13 +11,11 @@ export class JiraError extends Error {
 }
 
 export async function jira<T>(path: Route, method = 'GET', body?: unknown): Promise<T> {
-  const response = await api
-    .asUser()
-    .requestJira(path, {
-      method,
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+  const response = await api.asUser().requestJira(path, {
+    method,
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
   if (!response.ok) {
     const problem = await response.json().catch(() => null);
     const reason =
@@ -52,24 +50,21 @@ export async function requireEditor(id: string) {
     throw new Error('Edit Issues permission is required to sign or attest.');
 }
 
+const scanLimit = 50;
 type Page = { issues: Issue[]; nextPageToken?: string; isLast?: boolean };
+
 export async function projectIssues(project: Project, reconcile: string[] = []) {
-  const issues: Issue[] = [];
-  let nextPageToken: string | undefined;
-  const tokens = new Set<string>();
-  do {
-    const page: Page = await jira<Page>(route`/rest/api/3/search/jql`, 'POST', {
-      jql: `project = ${project.id} ORDER BY key ASC`,
-      maxResults: 100,
-      fields,
-      nextPageToken,
-      ...(reconcile.length ? { reconcileIssues: reconcile.map(Number) } : {}),
-    });
-    issues.push(...page.issues);
-    nextPageToken = page.nextPageToken;
-    if ((!nextPageToken && page.isLast === false) || (nextPageToken && tokens.has(nextPageToken)))
-      throw new Error('Jira returned an incomplete search. Retry to calculate the score.');
-    if (nextPageToken) tokens.add(nextPageToken);
-  } while (nextPageToken);
-  return issues;
+  // One page per invocation. The evidence and revision checks need all five fields.
+  const page = await jira<Page>(route`/rest/api/3/search/jql`, 'POST', {
+    jql: `project = ${project.id} ORDER BY updated DESC`,
+    maxResults: scanLimit,
+    fields,
+    ...(reconcile.length ? { reconcileIssues: reconcile.map(Number) } : {}),
+  });
+  const issues = page.issues.slice(0, scanLimit);
+  return {
+    issues,
+    truncated: Boolean(page.nextPageToken) || page.isLast === false || page.issues.length > scanLimit,
+    scannedCount: issues.length,
+  };
 }

@@ -47,11 +47,17 @@ function Room() {
         </Button>
       </Inline>
       {feedback}
+      {data.truncated && (
+        <Text size="small" color="color.text.subtle">
+          Scanned the {data.scannedCount} most recently updated issues you can see. Scores and gaps cover
+          only this scan.
+        </Text>
+      )}
       <Inline space="space.150" shouldWrap>
         <Metric
           title="Compliance score"
           value={score === null ? '—' : score + '%'}
-          detail={`${ready} of ${total} visible issues pass all four controls`}
+          detail={`${ready} of ${total} evaluated issues pass all four controls`}
         />
         <Metric
           title="High-risk exposure"
@@ -105,16 +111,20 @@ function Room() {
       )}
       <Inline alignBlock="center" spread="space-between" shouldWrap>
         <Heading size="medium">
-          {all ? 'All visible changes' : 'High-risk unattested changes'} · {shown.length}
+          {all ? 'Evaluated changes' : 'High-risk unattested changes'} · {shown.length}
         </Heading>
-        <Button onClick={() => setAll(!all)}>{all ? 'Show high-risk gaps' : 'Show all changes'}</Button>
+        <Button onClick={() => setAll(!all)}>
+          {all ? 'Show high-risk gaps' : 'Show evaluated changes'}
+        </Button>
       </Inline>
       <DynamicTable
         key={all ? 'all' : 'gaps'}
         rowsPerPage={12}
         emptyView={
           <Text>
-            {total ? 'No high-risk gaps found.' : 'Seed demo data or create a Jira change to begin.'}
+            {total
+              ? 'No high-risk gaps found in this scan.'
+              : 'Seed demo data or create a Jira change to begin.'}
           </Text>
         }
         head={{

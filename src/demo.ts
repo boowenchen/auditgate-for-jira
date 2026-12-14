@@ -125,7 +125,13 @@ export const scenarios: Scenario[] = [
 ];
 type Seed = { id: string; key: string };
 const registry = (id: string) => 'demo:' + id;
-export const demoIssues = async (id: string) => (await kvs.get<Seed[]>(registry(id))) ?? [];
+const demoBatchSize = 4;
+export async function demoIssues(id: string) {
+  const tracked = (await kvs.get<Seed[]>(registry(id))) ?? [];
+  if (tracked.length > scenarios.length)
+    throw new Error('Unexpected demo registry size. Check the tracked issues before continuing.');
+  return tracked;
+}
 const marker = 'auditgate-demo';
 
 function fieldsFor(project: Project, type: string, scenario: Scenario, index: number) {
@@ -175,14 +181,27 @@ export function seed(project: Project) {
     if (!task)
       throw new Error('A creatable standard issue type is required. Check Create Issues permission.');
     const issueUpdates = scenarios.map((s, i) => ({ fields: fieldsFor(project, task.id, s, i) }));
-    const result = await jira<{ issues: Seed[]; errors?: unknown[] }>(
-      route`/rest/api/3/issue/bulk`,
-      'POST',
-      { issueUpdates },
+    // Wait for every bulk request so a failed batch cannot orphan its successful siblings.
+    const batches = Array.from({ length: Math.ceil(issueUpdates.length / demoBatchSize) }, (_, i) =>
+      issueUpdates.slice(i * demoBatchSize, (i + 1) * demoBatchSize),
     );
-    const created = result.issues.map(({ id, key }) => ({ id, key }));
-    if (!created.length)
+    const results = await Promise.all(
+      batches.map(async (batch) => {
+        try {
+          return await jira<{ issues: Seed[] }>(route`/rest/api/3/issue/bulk`, 'POST', {
+            issueUpdates: batch,
+          });
+        } catch (error) {
+          return { issues: [], error };
+        }
+      }),
+    );
+    const created = results.flatMap((result) => result.issues).map(({ id, key }) => ({ id, key }));
+    if (!created.length) {
+      const failure = results.find((result) => 'error' in result);
+      if (failure) throw failure.error;
       throw new Error('No demo issues created. Check the Jira create screen and required fields.');
+    }
     // Persist exact server-issued IDs before any follow-up reads, including partial success.
     await kvs.set(registry(project.id), created);
     const saved = await jira<{ issues: Issue[] }>(route`/rest/api/3/issue/bulkfetch`, 'POST', {
@@ -223,9 +242,9 @@ export function clean(project: Project) {
     const tracked = await demoIssues(project.id);
     const retained: Seed[] = [];
     const removed: string[] = [];
-    for (let i = 0; i < tracked.length; i += 4) {
+    for (let i = 0; i < tracked.length; i += demoBatchSize) {
       await Promise.all(
-        tracked.slice(i, i + 4).map(async (record) => {
+        tracked.slice(i, i + demoBatchSize).map(async (record) => {
           try {
             const issue = await jira<Issue>(route`/rest/api/3/issue/${record.id}?fields=project,labels`);
             if (

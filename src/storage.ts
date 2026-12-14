@@ -18,12 +18,16 @@ export async function exclusive<T>(id: string, work: () => Promise<T>) {
   }
 }
 
+const batchSize = 25;
+const windowSize = 4 * batchSize;
+
 async function readMany<T>(keys: string[]) {
+  if (keys.length > windowSize) throw new Error('Too many keys for one storage read.');
+  const batches = Array.from({ length: Math.ceil(keys.length / batchSize) }, (_, i) =>
+    kvs.batchGet<T>(keys.slice(i * batchSize, (i + 1) * batchSize).map((key) => ({ key }))),
+  );
   const values = new Map<string, T>();
-  for (let i = 0; i < keys.length; i += 25) {
-    const { successfulKeys, failedKeys } = await kvs.batchGet<T>(
-      keys.slice(i, i + 25).map((key) => ({ key })),
-    );
+  for (const { successfulKeys, failedKeys } of await Promise.all(batches)) {
     if (failedKeys.some((f) => !['KEY_NOT_FOUND', 'NOT_FOUND'].includes(f.error.code)))
       throw new Error('Forge could not read every record. Retry the check.');
     for (const item of successfulKeys) values.set(item.key, item.value);
@@ -36,15 +40,32 @@ export const reviewsFor = (ids: string[]) => readMany<Reviews>(ids.map(reviewKey
 const headKey = (id: string) => 'head:' + id;
 const entryKey = (id: string, n: number) => `entry:${id}:${n}`;
 
+// Only schedule more KVS calls while there is time for a full verification.
+// A partial ledger must never be treated as verified or used for an append.
+async function readEntries(projectId: string, count: number) {
+  const deadline = Date.now() + 4000;
+  const entries: (Entry | undefined)[] = [];
+  for (let start = 0; start < count; start += windowSize) {
+    if (Date.now() >= deadline)
+      throw new Error('Ledger verification exceeded its time budget. Audit writes halted.');
+    const length = Math.min(windowSize, count - start);
+    const keys = Array.from({ length }, (_, i) => entryKey(projectId, start + i + 1));
+    entries.push(...(await readMany<Entry>(keys)));
+  }
+  return entries;
+}
+
 export async function readLedger(projectId: string): Promise<Ledger> {
   const head = (await kvs.get<Head>(headKey(projectId))) ?? empty;
   if (!Number.isSafeInteger(head.count) || head.count < 0)
     throw new Error('Invalid chain length. Audit writes halted.');
-  const keys = Array.from({ length: head.count }, (_, i) => entryKey(projectId, i + 1));
-  const entries = await readMany<Entry>(keys);
+  const [entries, next] = await Promise.all([
+    readEntries(projectId, head.count),
+    kvs.get(entryKey(projectId, head.count + 1)),
+  ]);
   const status = verifyChain(projectId, entries, head);
   // A surviving next record can signal a missing or rolled-back head.
-  if (await kvs.get(entryKey(projectId, head.count + 1))) {
+  if (next) {
     const now = await kvs.get<Head>(headKey(projectId));
     if (now && now.count > head.count)
       throw new Error('The ledger changed during verification. Refresh to recheck.');

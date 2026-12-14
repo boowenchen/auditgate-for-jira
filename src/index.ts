@@ -81,17 +81,22 @@ export function audit_record_attestation({ issueKey, fingerprint }: Input, conte
   return update(issueKey, context, 'attest', fingerprint);
 }
 
+async function scan(project: Project, reconcile?: string[], removed?: string[]) {
+  const { issues, truncated, scannedCount } = await projectIssues(project, reconcile);
+  const visible = issues.filter((issue) => !removed?.includes(issue.id));
+  const approvals = await reviewsFor(visible.map((issue) => issue.id));
+  return { issues: visible, approvals, truncated, scannedCount };
+}
+
 export async function dashboard(
   project: Project,
   change?: { message: string; reconcile?: string[]; removed?: string[] },
 ) {
-  const [ledger, demos, results] = await Promise.all([
+  const [ledger, demos, { issues, approvals, truncated, scannedCount }] = await Promise.all([
     readLedger(project.id),
     demoIssues(project.id),
-    projectIssues(project, change?.reconcile),
+    scan(project, change?.reconcile, change?.removed),
   ]);
-  const issues = results.filter((i) => !change?.removed?.includes(i.id));
-  const approvals = await reviewsFor(issues.map((i) => i.id));
   const rows = issues.map((issue, i) => {
     const check = evaluate(
       issue,
@@ -114,6 +119,8 @@ export async function dashboard(
   const gaps = rows.filter((r) => r.highRisk && !r.attested);
   return {
     projectKey: project.key,
+    truncated,
+    scannedCount,
     score: rows.length ? Math.round((100 * ready) / rows.length) : null,
     ready,
     total: rows.length,
@@ -131,6 +138,8 @@ export async function audit_list_gaps({ projectKey }: Input) {
   const result = await dashboard(await getProject(projectKey));
   return {
     projectKey: result.projectKey,
+    truncated: result.truncated,
+    scannedCount: result.scannedCount,
     highRiskUnattested: result.gaps.length,
     missingEvidence: result.gaps.filter((g) => g.missing.includes('Evidence')).map((g) => g.issueKey),
     gaps: result.gaps,
@@ -152,13 +161,18 @@ resolver.define('panel', async ({ context, payload }) => {
 });
 resolver.define('room', async ({ context, payload }) => {
   actor(context);
+  const started = Date.now();
+  const operation =
+    payload.operation === 'seed' || payload.operation === 'clean' ? payload.operation : 'refresh';
   const project = await getProject(context.extension.project.key);
   const change =
-    payload.operation === 'seed'
+    operation === 'seed'
       ? await seed(project)
-      : payload.operation === 'clean'
+      : operation === 'clean'
         ? await clean(project)
         : undefined;
-  return dashboard(project, change);
+  const result = await dashboard(project, change);
+  console.info(`AuditGate room ${operation} completed in ${Date.now() - started} ms`);
+  return result;
 });
 export const handler = resolver.getDefinitions();

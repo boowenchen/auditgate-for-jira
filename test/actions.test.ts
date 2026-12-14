@@ -1,4 +1,6 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest';
+import { kvs } from '@forge/kvs';
+import { projectIssues } from '../src/jira';
 import type { Issue } from '../src/controls';
 import type { Packet } from '../src/chain';
 import {
@@ -111,11 +113,14 @@ beforeEach(() => {
       if (url === 'issue/bulkfetch')
         return response({ issues: body.issueIdsOrKeys.map((id: string) => issues.get(id)).reverse() });
       if (url === 'search/jql') {
-        expect(body.jql).toBe('project = 101 ORDER BY key ASC');
+        expect(body.jql).toBe('project = 101 ORDER BY updated DESC');
+        expect(body.maxResults).toBe(50);
+        expect(body.nextPageToken).toBeUndefined();
         const all = [...issues.values()];
-        return body.nextPageToken
-          ? response({ issues: all.slice(1), isLast: true })
-          : response({ issues: all.slice(0, 1), isLast: false, nextPageToken: 'next' });
+        return response({
+          issues: all.slice(0, body.maxResults),
+          nextPageToken: all.length > body.maxResults ? 'next' : undefined,
+        });
       }
       if (url.startsWith('issue/')) {
         const id = url.slice(6).replace('PAY-', '');
@@ -149,6 +154,69 @@ async function reviewed() {
   await sign(actor.accountId);
   await sign('reviewer-2');
 }
+
+describe('bounded project scans', () => {
+  it('stops after one short page with a nextPageToken and reports the actual scan size', async () => {
+    requestJira.mockResolvedValueOnce(response({ issues: [issue()], nextPageToken: 'more' }));
+    expect(await projectIssues(project, ['1'])).toEqual({
+      issues: [issue()],
+      truncated: true,
+      scannedCount: 1,
+    });
+    expect(requestJira).toHaveBeenCalledTimes(1);
+    const [path, init] = requestJira.mock.calls[0];
+    expect(path).toBe('/rest/api/3/search/jql');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body)).toEqual({
+      jql: 'project = 101 ORDER BY updated DESC',
+      maxResults: 50,
+      fields: ['project', 'summary', 'description', 'labels', 'attachment'],
+      reconcileIssues: [1],
+    });
+  });
+
+  it('flags an incomplete search even when Jira omits the continuation token', async () => {
+    requestJira.mockResolvedValueOnce(response({ issues: [], isLast: false }));
+    expect(await projectIssues(project)).toEqual({ issues: [], scannedCount: 0, truncated: true });
+    expect(requestJira).toHaveBeenCalledTimes(1);
+  });
+
+  it('limits Control Room and gap counts to one page on a 10,000-issue project', async () => {
+    for (let i = 2; i <= 10000; i++)
+      issues.set(String(i), { ...issue(), id: String(i), key: 'PAY-' + i });
+    const reads = vi.spyOn(kvs, 'batchGet');
+    try {
+      expect(await room()).toMatchObject({ scannedCount: 50, total: 50, truncated: true });
+      expect(reads).toHaveBeenCalledTimes(2);
+      expect(requestJira).toHaveBeenCalledTimes(2); // Project lookup and search
+      expect(await audit_list_gaps(scope)).toMatchObject({
+        scannedCount: 50,
+        highRiskUnattested: 50,
+        truncated: true,
+      });
+      expect(requestJira).toHaveBeenCalledTimes(4);
+    } finally {
+      reads.mockRestore();
+    }
+  });
+
+  it('stops scheduling ledger reads when the verification budget expires', async () => {
+    store.set('head:101', { count: 101, hash: 'unverified' });
+    const clock = vi
+      .spyOn(Date, 'now')
+      .mockReturnValueOnce(0)
+      .mockReturnValueOnce(1)
+      .mockReturnValue(4000);
+    const reads = vi.spyOn(kvs, 'batchGet');
+    try {
+      await expect(audit_verify_chain(scope)).rejects.toThrow('time budget');
+      expect(reads).toHaveBeenCalledTimes(4);
+    } finally {
+      clock.mockRestore();
+      reads.mockRestore();
+    }
+  });
+});
 
 describe('shared actions and UI resolvers', () => {
   it('checks Jira as the caller, records two distinct reviewers and rejects stale UI submissions', async () => {
@@ -221,11 +289,47 @@ describe('shared actions and UI resolvers', () => {
 });
 
 describe('demo lifecycle', () => {
-  it('creates all 12 once, shows gaps across pages, attests a passing change and cleans only tracked IDs', async () => {
+  it('refuses an oversized registry before starting any Jira cleanup', async () => {
+    store.set('demo:101', Array(13).fill({ id: '1', key: 'PAY-1' }));
+    await expect(room('clean')).rejects.toThrow('registry size');
+    expect(requestJira).toHaveBeenCalledTimes(1); // Project lookup only
+    expect(issues.size).toBe(1);
+  });
+
+  it('keeps successful batches tracked when one parallel create fails', async () => {
+    const jira = requestJira.getMockImplementation()!;
+    let batches = 0;
+    requestJira.mockImplementation(async (path, init) => {
+      if (path === '/rest/api/3/issue/bulk') {
+        const batch = ++batches;
+        await Promise.resolve();
+        expect(batches).toBe(3);
+        if (batch === 2) return response({ errorMessages: ['Failed batch'] }, 400);
+      }
+      return jira(path, init);
+    });
+    const data = await room('seed');
+    expect(data.demoCount).toBe(8);
+    expect(data.message).toContain('Partial setup');
+    expect((await room('clean')).demoCount).toBe(0);
+    expect([...issues.keys()]).toEqual(['1']);
+  });
+
+  it('creates all 12 once, shows gaps, attests a passing change and cleans only tracked IDs', async () => {
     issues.clear();
     expect((await room()).score).toBeNull();
     const data = await room('seed');
-    expect(data).toMatchObject({ demoCount: 12, total: 12, ready: 6, score: 50, attested: 0 });
+    const creates = requestJira.mock.calls.filter(([path]) => path === '/rest/api/3/issue/bulk');
+    expect(creates.map(([, init]) => JSON.parse(init.body).issueUpdates.length)).toEqual([4, 4, 4]);
+    expect(data).toMatchObject({
+      demoCount: 12,
+      total: 12,
+      scannedCount: 12,
+      truncated: false,
+      ready: 6,
+      score: 50,
+      attested: 0,
+    });
     expect(data.gaps).toHaveLength(6);
     expect((await audit_list_gaps(scope)).missingEvidence).toEqual(['PAY-2', 'PAY-5']);
     expect(data.gaps.filter((g) => g.missing.includes('Evidence'))).toHaveLength(2);
