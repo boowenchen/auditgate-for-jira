@@ -5,7 +5,7 @@
 >
 > - **1-Click Production Forge Install (Jira Cloud):** [Install AuditGate for Jira v2.1.0](https://developer.atlassian.com/console/install/0bd657bf-ee0a-4137-a459-be980dcfa807?signature=AYABeHjIkDxHra8XXbhrOk%2FI4%2FoAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBfEpAoqGJfh32BPvvOaFWiwAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDNvNhzfv64VtuBfoSwIBEIA7LSUAs1QtdQZ4OoucUso2lxI0DP1IJJCCd9WZxUy9fTIP%2BpnE6IHAD37n7bAlbvv9tPArKUC9OHNraMwAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFLoLEZk74YGWBMylH1WKN4AAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMD0HrSEDayxRrSfdYAgEQgDvza6sBLZRn2l7NZy3vrn%2FDN0pKlsZrax6JnET5tylXSJCq5cqaDySDnkBjT0ZEubIzktbeoGzc4mtjvwAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEATYY8GGWRPOclcqfjPAAlbcAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAzAHQb7IYoqO4SRDcECARCAO%2FYTqLvHobnJHrmAxCbiEFlJkp0v8LDaX16ebHaz2aT6rnQPdOrH38g3Yn%2BUQnRdK%2BvhOVJhSUJg6vxzAgAAAAAMAAAQAAAAAAAAAAAAAAAAAJAcBhbUh9%2FBGT3nyb%2FIbWT%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADKtBzgkPpYaj3FEAh5KcqW4ZmdA7crSXAKov40Q4xi9kh9hNuJBSy7F1X%2FCZ8Hqry%2FEPcIEXdXB%2BOz11RMKwvUHlV8%3D&product=jira)
 > - **Live Demo Site (`one-atlas-mrmy`, project `PLAT`):** [Open AuditGate Control Room](https://one-atlas-mrmy.atlassian.net/jira/software/projects/PLAT/apps/0bd657bf-ee0a-4137-a459-be980dcfa807/fa1c6154-08e2-491c-a709-f9252c53630b)
-> - **Live `rovo:mcp` Edge Endpoint:** `https://mcp.atlassian.com/forge/0bd657bf-ee0a-4137-a459-be980dcfa807`
+> - **Live `rovo:mcp` Edge Endpoint:** `https://mcp.atlassian.com/forge/0bd657bf-ee0a-4137-a459-be980dcfa807` (**verified live end-to-end via OAuth 2.1 PKCE + RFC 7591 DCR on `2026-12-18`** — see [`docs/mcp-live-proof.json`](docs/mcp-live-proof.json))
 > - **1080p Walkthrough Video (`2:12`):** https://youtu.be/6IS799EfRSM
 > - **Devpost Submission:** https://devpost.com/software/auditgate-for-jira
 
@@ -186,6 +186,18 @@ All 5 shared Forge tools are exposed identically across **Rovo Chat** (`rovo:age
        }
      }
      ```
+
+### Verified Live End-to-End `rovo:mcp` Proof (`2026-12-18`, `one-atlas-mrmy`)
+
+On `2026-12-18`, we enabled `Expose tools to MCP-compatible apps` in Atlassian Administration for **AuditGate for Jira (`v2.1.0`)** on `one-atlas-mrmy` (confirming the live **Runs on Atlassian** badge in Admin → Connected apps) and executed a full **OAuth 2.1 PKCE + RFC 7591 Dynamic Client Registration** session against production `https://mcp.atlassian.com/forge/0bd657bf-ee0a-4137-a459-be980dcfa807`. The complete sanitized JSON-RPC transcript is committed at [`docs/mcp-live-proof.json`](docs/mcp-live-proof.json):
+
+| Live Production MCP Call | HTTP | Verified Result |
+| --- | --- | --- |
+| `initialize` | `200` | `protocolVersion: "2025-03-26"`, `serverInfo: integrations-service 1.0`, `tools` capability active |
+| `tools/list` | `200` | All **5/5** Forge `rovo:mcp` tools returned with JSON Schemas & safety annotations (`readOnlyHint`, `destructiveHint`) |
+| `tools/call` → `audit_check_issue({"issueKey":"PLAT-33520"})` | `200` | `ready: true`, `attested: true`, `4/4` controls `pass: true`, `integrity.valid: true`, `headHash: b30fd1eecf290d9764f3a2a8be18c3c67c1ab9b2470e8ea32061136979e6f263` |
+| `tools/call` → `audit_list_gaps({"projectKey":"PLAT"})` | `200` | `scannedCount: 50`, `truncated: true`, `highRiskUnattested: 5`, exact missing controls per issue (`PLAT-33517`, `33515`, `33514`, `33511`, `33510`) |
+| `tools/call` → `audit_verify_chain({"projectKey":"PLAT"})` | `200` | `{"valid": true, "count": 1, "headHash": "b30fd1eecf290d9764f3a2a8be18c3c67c1ab9b2470e8ea32061136979e6f263"}` |
 
 ### 2:30–3:00 · Prove Revision Freshness & 1-Click Reset
 1. Edit the **Summary** of the attested demo issue and refresh the **AuditGate Compliance** panel. Confirm prior approvals and the attestation immediately show as stale for the edited revision while the historical ledger remains cryptographically valid.

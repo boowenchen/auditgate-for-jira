@@ -24,7 +24,7 @@ A Jira-only Forge app for reviewing fintech payment changes and incidents before
    # Or MCP Inspector (Streamable HTTP + OAuth 2.1)
    npx @modelcontextprotocol/inspector
    ```
-   Call `tools/list` to confirm all 5 tools (`audit_check_issue`, `audit_list_gaps`, `audit_record_attestation`, `audit_verify_chain`, `audit_generate_packet`), then invoke `audit_check_issue` (`{"issueKey": "PLAT-33520"}`) or `audit_verify_chain` (`{"projectKey": "PLAT"}`). Full expected JSON responses are documented in [`JUDGES.md`](JUDGES.md).
+   Call `tools/list` to confirm all 5 tools (`audit_check_issue`, `audit_list_gaps`, `audit_record_attestation`, `audit_verify_chain`, `audit_generate_packet`), then invoke `audit_check_issue` (`{"issueKey": "PLAT-33520"}`) or `audit_verify_chain` (`{"projectKey": "PLAT"}`). A full sanitized live production OAuth 2.1 JSON-RPC transcript (`initialize`, `tools/list`, `audit_check_issue`, `audit_list_gaps`, `audit_verify_chain` — all `HTTP 200` on `one-atlas-mrmy`) is committed in [`docs/mcp-live-proof.json`](docs/mcp-live-proof.json) and summarized in [`JUDGES.md`](JUDGES.md).
 
 ## Local checks
 

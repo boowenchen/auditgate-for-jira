@@ -1,0 +1,377 @@
+{
+  "endpoint": "https://mcp.atlassian.com/forge/0bd657bf-ee0a-4137-a459-be980dcfa807",
+  "calls": [
+    {
+      "method": "initialize",
+      "status": 200,
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "protocolVersion": "2025-03-26",
+          "capabilities": {
+            "tools": {
+              "listChanged": false
+            }
+          },
+          "serverInfo": {
+            "name": "integrations-service",
+            "version": "1.0"
+          }
+        }
+      }
+    },
+    {
+      "method": "tools/list",
+      "status": 200,
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "tools": [
+            {
+              "name": "audit_check_issue",
+              "description": "Evaluate Jira review, risk, rollback and evidence controls before closing a change.",
+              "inputSchema": {
+                "type": "object",
+                "required": [
+                  "issueKey"
+                ],
+                "properties": {
+                  "issueKey": {
+                    "type": "string",
+                    "title": "Jira issue key",
+                    "description": "The change or incident key, for example PAY-42."
+                  }
+                },
+                "additionalProperties": false
+              },
+              "annotations": {
+                "title": "Check change readiness",
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+              }
+            },
+            {
+              "name": "audit_list_gaps",
+              "description": "List visible high-risk Jira changes with missing controls or no current attestation.",
+              "inputSchema": {
+                "type": "object",
+                "required": [
+                  "projectKey"
+                ],
+                "properties": {
+                  "projectKey": {
+                    "type": "string",
+                    "title": "Jira project key",
+                    "description": "A project key such as PAY."
+                  }
+                },
+                "additionalProperties": false
+              },
+              "annotations": {
+                "title": "List high-risk gaps",
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+              }
+            },
+            {
+              "name": "audit_record_attestation",
+              "description": "After explicit confirmation, append an attestation for a passing Jira issue.",
+              "inputSchema": {
+                "type": "object",
+                "required": [
+                  "issueKey"
+                ],
+                "properties": {
+                  "fingerprint": {
+                    "type": "string",
+                    "title": "Approved fingerprint",
+                    "description": "Pass the exact fingerprint returned by audit_check_issue to reject stale approvals."
+                  },
+                  "issueKey": {
+                    "type": "string",
+                    "title": "Jira issue key",
+                    "description": "The confirmed issue key, for example PAY-42."
+                  }
+                },
+                "additionalProperties": false
+              },
+              "annotations": {
+                "title": "Record change attestation",
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": false,
+                "openWorldHint": false
+              }
+            },
+            {
+              "name": "audit_verify_chain",
+              "description": "Recompute all SHA-256 hashes and links for one Jira project.",
+              "inputSchema": {
+                "type": "object",
+                "required": [
+                  "projectKey"
+                ],
+                "properties": {
+                  "projectKey": {
+                    "type": "string",
+                    "title": "Jira project key",
+                    "description": "A project key such as PAY."
+                  }
+                },
+                "additionalProperties": false
+              },
+              "annotations": {
+                "title": "Verify attestation chain",
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+              }
+            },
+            {
+              "name": "audit_generate_packet",
+              "description": "Read a Jira change's evidence, controls, current attestation and integrity report as JSON.",
+              "inputSchema": {
+                "type": "object",
+                "required": [
+                  "issueKey"
+                ],
+                "properties": {
+                  "issueKey": {
+                    "type": "string",
+                    "title": "Jira issue key",
+                    "description": "The change or incident key, for example PAY-42."
+                  }
+                },
+                "additionalProperties": false
+              },
+              "annotations": {
+                "title": "Generate audit packet",
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "tools/call",
+      "tool": "audit_check_issue",
+      "arguments": {
+        "issueKey": "PLAT-33520"
+      },
+      "status": 200,
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"policy\":\"AuditGate / Fintech change control v1\",\"projectId\":\"10008\",\"issueId\":\"66410\",\"revision\":\"182d52976e68bed8b4d7efffdd0c099ff3cb04562de018aeda529c4a67f5a628\",\"approvals\":[{\"accountId\":\"demo-risk\",\"at\":\"2026-12-14T07:33:55.190Z\",\"simulated\":true},{\"accountId\":\"demo-operations\",\"at\":\"2026-12-14T07:33:55.190Z\",\"simulated\":true}],\"demo\":true,\"projectKey\":\"PLAT\",\"issueKey\":\"PLAT-33520\",\"summary\":\"Route 3DS challenges to secondary ACS\",\"risk\":\"high\",\"highRisk\":true,\"rollback\":\"Pin traffic to the primary ACS and expire test sessions.\",\"links\":[\"https://evidence.example.com/runs/3ds-failover\"],\"files\":[],\"controls\":[{\"name\":\"Dual reviewer sign-off\",\"framework\":\"SOC 2 · CC8.1\",\"pass\":true,\"detail\":\"2 of 2 distinct Jira reviewers signed this revision.\"},{\"name\":\"Risk tier\",\"framework\":\"Fintech change control\",\"pass\":true,\"detail\":\"Classified as high risk.\"},{\"name\":\"Rollback plan\",\"framework\":\"PCI DSS · 6.5.1\",\"pass\":true,\"detail\":\"Pin traffic to the primary ACS and expire test sessions.\"},{\"name\":\"Evidence\",\"framework\":\"PCI DSS · 6.5.1 / SOC 2 · CC8.1\",\"pass\":true,\"detail\":\"0 attachments · 1 evidence links\"}],\"missing\":[],\"ready\":true,\"fingerprint\":\"6d8b4a2e6d43468ab3ad585f149cc1eeb2353ad0989569a921d389c26326602d\",\"attested\":true,\"integrity\":{\"valid\":true,\"count\":1,\"headHash\":\"b30fd1eecf290d9764f3a2a8be18c3c67c1ab9b2470e8ea32061136979e6f263\"}}"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "policy": "AuditGate / Fintech change control v1",
+            "projectId": "10008",
+            "issueId": "66410",
+            "revision": "182d52976e68bed8b4d7efffdd0c099ff3cb04562de018aeda529c4a67f5a628",
+            "approvals": [
+              {
+                "accountId": "demo-risk",
+                "at": "2026-12-14T07:33:55.190Z",
+                "simulated": true
+              },
+              {
+                "accountId": "demo-operations",
+                "at": "2026-12-14T07:33:55.190Z",
+                "simulated": true
+              }
+            ],
+            "demo": true,
+            "projectKey": "PLAT",
+            "issueKey": "PLAT-33520",
+            "summary": "Route 3DS challenges to secondary ACS",
+            "risk": "high",
+            "highRisk": true,
+            "rollback": "Pin traffic to the primary ACS and expire test sessions.",
+            "links": [
+              "https://evidence.example.com/runs/3ds-failover"
+            ],
+            "files": [],
+            "controls": [
+              {
+                "name": "Dual reviewer sign-off",
+                "framework": "SOC 2 · CC8.1",
+                "pass": true,
+                "detail": "2 of 2 distinct Jira reviewers signed this revision."
+              },
+              {
+                "name": "Risk tier",
+                "framework": "Fintech change control",
+                "pass": true,
+                "detail": "Classified as high risk."
+              },
+              {
+                "name": "Rollback plan",
+                "framework": "PCI DSS · 6.5.1",
+                "pass": true,
+                "detail": "Pin traffic to the primary ACS and expire test sessions."
+              },
+              {
+                "name": "Evidence",
+                "framework": "PCI DSS · 6.5.1 / SOC 2 · CC8.1",
+                "pass": true,
+                "detail": "0 attachments · 1 evidence links"
+              }
+            ],
+            "missing": [],
+            "ready": true,
+            "fingerprint": "6d8b4a2e6d43468ab3ad585f149cc1eeb2353ad0989569a921d389c26326602d",
+            "attested": true,
+            "integrity": {
+              "valid": true,
+              "brokenAt": null,
+              "count": 1,
+              "headHash": "b30fd1eecf290d9764f3a2a8be18c3c67c1ab9b2470e8ea32061136979e6f263"
+            }
+          }
+        }
+      }
+    },
+    {
+      "method": "tools/call",
+      "tool": "audit_list_gaps",
+      "arguments": {
+        "projectKey": "PLAT"
+      },
+      "status": 200,
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"projectKey\":\"PLAT\",\"truncated\":true,\"scannedCount\":50,\"highRiskUnattested\":5,\"missingEvidence\":[\"PLAT-33514\",\"PLAT-33511\"],\"gaps\":[{\"issueKey\":\"PLAT-33517\",\"summary\":\"Raise instant payout limit\",\"risk\":\"high\",\"ready\":false,\"missing\":[\"Rollback plan\"],\"highRisk\":true,\"demo\":true,\"attested\":false},{\"issueKey\":\"PLAT-33515\",\"summary\":\"Tune fraud model alert threshold\",\"risk\":\"high\",\"ready\":true,\"missing\":[],\"highRisk\":true,\"demo\":true,\"attested\":false},{\"issueKey\":\"PLAT-33514\",\"summary\":\"Incident · Duplicate ACH credits\",\"risk\":\"high\",\"ready\":false,\"missing\":[\"Dual reviewer sign-off\",\"Evidence\"],\"highRisk\":true,\"demo\":true,\"attested\":false},{\"issueKey\":\"PLAT-33511\",\"summary\":\"Incident · Refund queue stalled\",\"risk\":\"high\",\"ready\":false,\"missing\":[\"Dual reviewer sign-off\",\"Rollback plan\",\"Evidence\"],\"highRisk\":true,\"demo\":true,\"attested\":false},{\"issueKey\":\"PLAT-33510\",\"summary\":\"Rotate acquirer token keys\",\"risk\":\"high\",\"ready\":true,\"missing\":[],\"highRisk\":true,\"demo\":true,\"attested\":false}],\"integrity\":{\"valid\":true,\"count\":1,\"headHash\":\"b30fd1eecf290d9764f3a2a8be18c3c67c1ab9b2470e8ea32061136979e6f263\"}}"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "projectKey": "PLAT",
+            "truncated": true,
+            "scannedCount": 50,
+            "highRiskUnattested": 5,
+            "missingEvidence": [
+              "PLAT-33514",
+              "PLAT-33511"
+            ],
+            "gaps": [
+              {
+                "issueKey": "PLAT-33517",
+                "summary": "Raise instant payout limit",
+                "risk": "high",
+                "ready": false,
+                "missing": [
+                  "Rollback plan"
+                ],
+                "highRisk": true,
+                "demo": true,
+                "attested": false
+              },
+              {
+                "issueKey": "PLAT-33515",
+                "summary": "Tune fraud model alert threshold",
+                "risk": "high",
+                "ready": true,
+                "missing": [],
+                "highRisk": true,
+                "demo": true,
+                "attested": false
+              },
+              {
+                "issueKey": "PLAT-33514",
+                "summary": "Incident · Duplicate ACH credits",
+                "risk": "high",
+                "ready": false,
+                "missing": [
+                  "Dual reviewer sign-off",
+                  "Evidence"
+                ],
+                "highRisk": true,
+                "demo": true,
+                "attested": false
+              },
+              {
+                "issueKey": "PLAT-33511",
+                "summary": "Incident · Refund queue stalled",
+                "risk": "high",
+                "ready": false,
+                "missing": [
+                  "Dual reviewer sign-off",
+                  "Rollback plan",
+                  "Evidence"
+                ],
+                "highRisk": true,
+                "demo": true,
+                "attested": false
+              },
+              {
+                "issueKey": "PLAT-33510",
+                "summary": "Rotate acquirer token keys",
+                "risk": "high",
+                "ready": true,
+                "missing": [],
+                "highRisk": true,
+                "demo": true,
+                "attested": false
+              }
+            ],
+            "integrity": {
+              "valid": true,
+              "brokenAt": null,
+              "count": 1,
+              "headHash": "b30fd1eecf290d9764f3a2a8be18c3c67c1ab9b2470e8ea32061136979e6f263"
+            }
+          }
+        }
+      }
+    },
+    {
+      "method": "tools/call",
+      "tool": "audit_verify_chain",
+      "arguments": {
+        "projectKey": "PLAT"
+      },
+      "status": 200,
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"valid\":true,\"count\":1,\"headHash\":\"b30fd1eecf290d9764f3a2a8be18c3c67c1ab9b2470e8ea32061136979e6f263\"}"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "valid": true,
+            "count": 1,
+            "headHash": "b30fd1eecf290d9764f3a2a8be18c3c67c1ab9b2470e8ea32061136979e6f263"
+          }
+        }
+      }
+    }
+  ]
+}
