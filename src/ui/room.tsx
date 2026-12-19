@@ -37,8 +37,8 @@ import {
   tabPanelBox,
   useView,
 } from './shared';
+import { reviewerControlName, type PolicyId } from '../policy-shared';
 import type { Dashboard } from '../index';
-import type { PolicyId } from '../controls';
 
 type FilterMode = 'gaps' | 'all' | 'blocked' | 'ready' | 'attested' | 'drifted';
 type SelectOption<T extends string = string> = { label: string; value: T };
@@ -85,7 +85,7 @@ const MCP_TOOLS = [
   {
     key: 'audit_generate_packet',
     verb: 'GET',
-    purpose: 'Export a self-contained JSON audit packet with offline SHA-256 verifier.',
+    purpose: 'Export a self-contained JSON audit packet with offline SHA-256 checksum verifier.',
   },
 ];
 
@@ -126,6 +126,7 @@ function Room() {
     gaps,
     rows,
     entries,
+    ledgerTotalEntries,
     controlStats,
     whatIfSummary,
     policy,
@@ -134,9 +135,9 @@ function Room() {
   const readyUnattested = Math.max(0, ready - attested);
   const blockedCount = Math.max(0, total - ready);
   const donutData = [
-    { status: 'Attested', count: attested },
-    { status: 'Ready', count: readyUnattested },
-    { status: 'Blocked', count: blockedCount },
+    { label: 'Attested', category: 'attested', count: attested },
+    { label: 'Ready', category: 'ready', count: readyUnattested },
+    { label: 'Blocked', category: 'blocked', count: blockedCount },
   ].filter((item) => item.count > 0);
 
   const barData = controlStats.flatMap((stat) => [
@@ -193,10 +194,10 @@ function Room() {
             PCI DSS 6.5.1 · SOC 2 CC8.1 · Deterministic Forge Change Governance
           </Text>
           <TagGroup>
-            <Tag text="Runs on Atlassian" color="greenLight" isRemovable={false} />
-            <Tag text="Zero External Egress" color="blueLight" isRemovable={false} />
-            <Tag text={`Policy: ${policy.name}`} color="purpleLight" isRemovable={false} />
-            <Tag text="5 Rovo + MCP Tools" color="tealLight" isRemovable={false} />
+            <Tag text="Runs on Atlassian" color="greenLight" />
+            <Tag text="Zero External Egress" color="blueLight" />
+            <Tag text={`Policy: ${policy.name}`} color="purpleLight" />
+            <Tag text="5 Rovo + MCP Tools" color="tealLight" />
           </TagGroup>
         </Stack>
         <Inline space="space.100" alignBlock="center">
@@ -233,7 +234,7 @@ function Room() {
       <Tabs id="auditgate-room-tabs">
         <TabList>
           <Tab>Overview &amp; Gaps ({gaps.length})</Tab>
-          <Tab>Attestation Ledger ({entries.length})</Tab>
+          <Tab>Attestation Ledger ({ledgerTotalEntries})</Tab>
           <Tab>Policy &amp; MCP Readiness</Tab>
         </TabList>
 
@@ -278,9 +279,9 @@ function Room() {
                   <Box xcss={chartCard}>
                     <DonutChart
                       data={donutData}
-                      colorAccessor="status"
+                      labelAccessor="label"
+                      colorAccessor="category"
                       valueAccessor="count"
-                      labelAccessor="status"
                       title="Change readiness status"
                       subtitle={`${total} evaluated issues`}
                       height={240}
@@ -329,7 +330,6 @@ function Room() {
                     <Tag
                       text={`What-if: Attesting ${whatIfSummary.readyHighRiskCount} ready high-risk drops exposure ${whatIfSummary.currentExposure} → ${whatIfSummary.projectedExposure}`}
                       color="greenLight"
-                      isRemovable={false}
                     />
                   )}
                 </Inline>
@@ -345,7 +345,7 @@ function Room() {
                 <Inline space="space.100" alignBlock="center" shouldWrap>
                   <Box xcss={filterBox}>
                     <Select
-                      inputId="auditgate-filter-select"
+                      id="auditgate-filter-select"
                       options={FILTER_OPTIONS}
                       value={activeFilterOption}
                       onChange={(opt) => {
@@ -448,12 +448,18 @@ function Room() {
                     <Inline alignBlock="center" space="space.100" shouldWrap>
                       <Heading size="small">SHA-256 Attestation Ledger</Heading>
                       <ChainBadge status={integrity} />
-                      <Badge>{integrity.count}</Badge>
+                      <Badge>{ledgerTotalEntries}</Badge>
                     </Inline>
                     <Text size="small" color="color.text.subtle">
-                      Canonical key-sorted JSON · Append-only project chain
+                      Canonical key-sorted JSON · Append-only project chain · Issue metadata redacted when
+                      outside your visible Jira scope
                     </Text>
                   </Inline>
+                  {ledgerTotalEntries > entries.length && (
+                    <Text size="small" color="color.text.subtle">
+                      Showing latest {entries.length} of {ledgerTotalEntries} verified blocks.
+                    </Text>
+                  )}
                   {integrity.count > 0 ? (
                     <Inline space="space.100" alignBlock="center" shouldWrap>
                       <Text size="small" weight="medium">
@@ -492,7 +498,9 @@ function Room() {
                     cells: [
                       { content: <Code>#{entry.sequence}</Code> },
                       {
-                        content: (
+                        content: entry.restricted ? (
+                          <Text color="color.text.subtle">Restricted</Text>
+                        ) : (
                           <Inline space="space.075" alignBlock="center">
                             <Link href={`/browse/${entry.issueKey}`}>{entry.issueKey}</Link>
                             {entry.demo && <Lozenge appearance="default">Demo</Lozenge>}
@@ -503,23 +511,29 @@ function Room() {
                         content: (
                           <Lozenge
                             appearance={
-                              entry.status === 'current'
+                              entry.state === 'current'
                                 ? 'success'
-                                : entry.status === 'superseded'
+                                : entry.state === 'superseded'
                                   ? 'moved'
                                   : 'default'
                             }
-                            isBold={entry.status === 'current'}
+                            isBold={entry.state === 'current'}
                           >
-                            {entry.status === 'current'
+                            {entry.state === 'current'
                               ? 'Current'
-                              : entry.status === 'superseded'
+                              : entry.state === 'superseded'
                                 ? 'Superseded'
-                                : 'Historical'}
+                                : 'Restricted'}
                           </Lozenge>
                         ),
                       },
-                      { content: <Code>{entry.actor}</Code> },
+                      {
+                        content: entry.restricted ? (
+                          <Text color="color.text.subtle">Restricted</Text>
+                        ) : (
+                          <Code>{entry.actor}</Code>
+                        ),
+                      },
                       { content: <Text size="small">{entry.at}</Text> },
                       {
                         content: (
@@ -545,8 +559,9 @@ function Room() {
                     <Stack space="space.050">
                       <Heading size="small">Project Policy Preset &amp; What-If Simulation</Heading>
                       <Text size="small" color="color.text.subtle">
-                        Stored per project in Forge KVS (`policy:&lt;projectId&gt;`). Changing policy updates
-                        the revision digest so active changes require re-verification under the new rules.
+                        Stored per project in Forge KVS (`policy:&lt;projectId&gt;`). Requires Jira
+                        Administer Projects permission. Switching presets changes the revision digest so
+                        existing reviews must be re-approved under the new policy.
                       </Text>
                     </Stack>
                     <Lozenge appearance="inprogress" isBold>
@@ -557,7 +572,7 @@ function Room() {
                   <Inline space="space.150" alignBlock="center" shouldWrap>
                     <Box xcss={policySelectBox}>
                       <Select
-                        inputId="auditgate-policy-select"
+                        id="auditgate-policy-select"
                         options={policyOptions}
                         value={selectedPolicyOption}
                         isDisabled={busy}
@@ -578,17 +593,31 @@ function Room() {
 
                   {candidateImpact && (
                     <SectionMessage
-                      appearance={candidateImpact.newlyBlocked > 0 ? 'warning' : 'information'}
+                      appearance={
+                        !candidateImpact.active || candidateImpact.projectedNewlyBlocked > 0
+                          ? 'warning'
+                          : 'information'
+                      }
                       title={`What-if impact: ${candidateImpact.name}`}
                     >
                       <Stack space="space.050">
                         <Text>{candidateImpact.description}</Text>
                         <Text>
-                          Projected compliance score across {total} scanned issues:{' '}
-                          {candidateImpact.score === null ? '—' : `${candidateImpact.score}%`} (
-                          {candidateImpact.readyCount}/{total} passing ·{' '}
-                          {candidateImpact.newlyBlocked} newly blocked · {candidateImpact.newlyPassing}{' '}
-                          newly passing).
+                          Immediate post-switch ready:{' '}
+                          {candidateImpact.immediateScore === null
+                            ? '—'
+                            : `${candidateImpact.immediateReadyCount}/${total} (${candidateImpact.immediateScore}%)`}
+                          {!candidateImpact.active
+                            ? ' — policy version changes invalidate prior revision approvals until re-signed.'
+                            : ' (currently active policy).'}
+                        </Text>
+                        <Text>
+                          Projected after re-approval:{' '}
+                          {candidateImpact.projectedScore === null
+                            ? '—'
+                            : `${candidateImpact.projectedReadyCount}/${total} (${candidateImpact.projectedScore}%)`}{' '}
+                          · {candidateImpact.projectedNewlyBlocked} newly blocked ·{' '}
+                          {candidateImpact.projectedNewlyPassing} newly passing.
                         </Text>
                       </Stack>
                     </SectionMessage>
@@ -605,8 +634,12 @@ function Room() {
                       {
                         key: 'reviewers',
                         cells: [
-                          { content: <Text weight="medium">Dual reviewer sign-off</Text> },
-                          { content: <Tag text="SOC 2 · CC8.1" color="blueLight" isRemovable={false} /> },
+                          {
+                            content: (
+                              <Text weight="medium">{reviewerControlName(policy.minReviewers)}</Text>
+                            ),
+                          },
+                          { content: <Tag text="SOC 2 · CC8.1" color="blueLight" /> },
                           {
                             content: (
                               <Text>
@@ -621,11 +654,7 @@ function Room() {
                         key: 'risk',
                         cells: [
                           { content: <Text weight="medium">Risk tier</Text> },
-                          {
-                            content: (
-                              <Tag text="Fintech change control" color="purpleLight" isRemovable={false} />
-                            ),
-                          },
+                          { content: <Tag text="Fintech change control" color="purpleLight" /> },
                           {
                             content: (
                               <Text>Exactly one label: risk-high, risk-medium, or risk-low</Text>
@@ -637,7 +666,7 @@ function Room() {
                         key: 'rollback',
                         cells: [
                           { content: <Text weight="medium">Rollback plan</Text> },
-                          { content: <Tag text="PCI DSS · 6.5.1" color="tealLight" isRemovable={false} /> },
+                          { content: <Tag text="PCI DSS · 6.5.1" color="tealLight" /> },
                           {
                             content: (
                               <Text>
@@ -652,11 +681,7 @@ function Room() {
                         key: 'evidence',
                         cells: [
                           { content: <Text weight="medium">Evidence</Text> },
-                          {
-                            content: (
-                              <Tag text="PCI DSS · 6.5.1 / SOC 2" color="greenLight" isRemovable={false} />
-                            ),
-                          },
+                          { content: <Tag text="PCI DSS · 6.5.1 / SOC 2" color="greenLight" /> },
                           {
                             content: (
                               <Text>

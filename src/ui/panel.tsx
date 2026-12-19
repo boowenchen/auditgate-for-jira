@@ -23,12 +23,14 @@ import ForgeReconciler, {
   Text,
 } from '@forge/react';
 import { card, ChainBadge, shortHash, useView } from './shared';
-import type { Packet } from '../chain';
 import {
+  buildReadinessStages,
   getPolicyPreset,
   remediationTemplateLines,
+  reviewerControlName,
   type RiskLabel,
-} from '../controls';
+} from '../policy-shared';
+import type { Packet } from '../chain';
 
 type PanelPayload = {
   packet: Packet;
@@ -43,70 +45,6 @@ const RISK_OPTIONS: RiskOption[] = [
   { label: 'risk-medium (Standard service change)', value: 'risk-medium' },
   { label: 'risk-low (Low-risk config / copy)', value: 'risk-low' },
 ];
-
-type TrackerStatus = 'visited' | 'current' | 'unvisited' | 'disabled';
-
-function buildStages(packet: Packet) {
-  const { check, attestation, drifted } = packet;
-  const riskPass = !check.missing.includes('Risk tier');
-  const rollbackPass = !check.missing.includes('Rollback plan');
-  const evidencePass = !check.missing.includes('Evidence');
-  const metadataPassed = [riskPass, rollbackPass, evidencePass].filter(Boolean).length;
-  const metadataDone = metadataPassed === 3;
-  const reviewDone = !check.missing.includes('Dual reviewer sign-off');
-  const reviewPct = Math.min(
-    100,
-    Math.round((100 * check.approvals.length) / Math.max(1, check.requiredReviewers)),
-  );
-
-  const stage1Status: TrackerStatus = metadataDone ? 'visited' : 'current';
-  const stage2Status: TrackerStatus = reviewDone
-    ? 'visited'
-    : metadataDone
-      ? 'current'
-      : 'unvisited';
-  const stage3Status: TrackerStatus = attestation
-    ? 'visited'
-    : check.ready
-      ? 'current'
-      : 'unvisited';
-  const stage4Status: TrackerStatus = attestation
-    ? 'visited'
-    : drifted
-      ? 'current'
-      : 'unvisited';
-
-  return [
-    {
-      id: 'metadata',
-      label: `Policy metadata (${metadataPassed}/3)`,
-      percentageComplete: Math.round((100 * metadataPassed) / 3),
-      status: stage1Status,
-    },
-    {
-      id: 'review',
-      label: `Review (${check.approvals.length}/${check.requiredReviewers})`,
-      percentageComplete: reviewPct,
-      status: stage2Status,
-    },
-    {
-      id: 'ready',
-      label: 'Ready (4/4)',
-      percentageComplete: check.ready ? 100 : 0,
-      status: stage3Status,
-    },
-    {
-      id: 'attested',
-      label: attestation
-        ? `Attested #${attestation.sequence}`
-        : drifted
-          ? 'Re-attestation needed'
-          : 'SHA-256 attested',
-      percentageComplete: attestation ? 100 : 0,
-      status: stage4Status,
-    },
-  ];
-}
 
 function Panel() {
   const { data, load, run, busy, feedback } = useView<PanelPayload>('panel');
@@ -123,17 +61,20 @@ function Panel() {
   const { check, integrity, attestation, priorAttestation, drifted, verifySnippet } = packet;
   const passed = check.controls.length - check.missing.length;
   const preset = getPolicyPreset(check.policyId);
+  const reviewerControl = reviewerControlName(check.requiredReviewers);
 
-  const missingRisk = check.missing.includes('Risk tier') && !check.hasRiskLabels;
+  const canAddRisk = check.missing.includes('Risk tier') && !check.hasRiskLabels;
   const missingRollback = check.missing.includes('Rollback plan');
   const missingEvidence = check.missing.includes('Evidence');
-  const canRemediate = missingRisk || missingRollback || missingEvidence;
+  const canAppendRollback = missingRollback && !check.hasRollbackLine;
+  const canAppendEvidence = missingEvidence && !check.hasEvidenceLine;
+  const canRemediate = canAddRisk || canAppendRollback || canAppendEvidence;
 
   const templates = remediationTemplateLines(check.policyId);
   const previewLines: string[] = [];
-  if (missingRisk && applyRisk) previewLines.push(`+ Label: ${riskLabel}`);
-  if (missingRollback && applyRollback) previewLines.push(`+ Description: ${templates.rollback}`);
-  if (missingEvidence && applyEvidence) previewLines.push(`+ Description: ${templates.evidence}`);
+  if (canAddRisk && applyRisk) previewLines.push(`+ Label (atomic add): ${riskLabel}`);
+  if (canAppendRollback && applyRollback) previewLines.push(`+ Description: ${templates.rollback}`);
+  if (canAppendEvidence && applyEvidence) previewLines.push(`+ Description: ${templates.evidence}`);
 
   async function refresh(operation: string) {
     setExporting(false);
@@ -141,18 +82,18 @@ function Panel() {
   }
 
   function openRemediation() {
-    setApplyRisk(missingRisk);
-    setApplyRollback(missingRollback);
-    setApplyEvidence(missingEvidence);
+    setApplyRisk(canAddRisk);
+    setApplyRollback(canAppendRollback);
+    setApplyEvidence(canAppendEvidence);
     setRemediateOpen(true);
   }
 
   async function submitRemediation() {
     const res = await run('remediateIssue', {
       fingerprint: check.fingerprint,
-      addRiskLabel: missingRisk && applyRisk ? riskLabel : undefined,
-      addRollbackTemplate: missingRollback && applyRollback,
-      addEvidenceTemplate: missingEvidence && applyEvidence,
+      addRiskLabel: canAddRisk && applyRisk ? riskLabel : undefined,
+      addRollbackTemplate: canAppendRollback && applyRollback,
+      addEvidenceTemplate: canAppendEvidence && applyEvidence,
     });
     if (res) {
       setRemediateOpen(false);
@@ -161,6 +102,14 @@ function Panel() {
   }
 
   const selectedRiskOption = RISK_OPTIONS.find((o) => o.value === riskLabel) ?? RISK_OPTIONS[0];
+  const stages = buildReadinessStages({
+    missing: check.missing,
+    approvalsCount: check.approvals.length,
+    requiredReviewers: check.requiredReviewers,
+    ready: check.ready,
+    attestationSequence: attestation?.sequence ?? null,
+    drifted,
+  });
 
   return (
     <Stack space="space.150">
@@ -172,8 +121,8 @@ function Panel() {
             {check.issueKey} · {passed} of 4 controls
           </Heading>
           <TagGroup>
-            <Tag text={preset.name} color="purpleLight" isRemovable={false} />
-            <Tag text="Runs on Atlassian" color="greenLight" isRemovable={false} />
+            <Tag text={preset.name} color="purpleLight" />
+            <Tag text="Runs on Atlassian" color="greenLight" />
           </TagGroup>
         </Stack>
         <Lozenge
@@ -192,7 +141,7 @@ function Panel() {
         </Lozenge>
       </Inline>
 
-      <ProgressTracker items={buildStages(packet)} spacing="compact" />
+      <ProgressTracker items={stages} spacing="compact" />
 
       {priorAttestation && (
         <SectionMessage
@@ -235,12 +184,12 @@ function Panel() {
                 </Lozenge>
                 <Text weight="bold">{c.name}</Text>
               </Inline>
-              <Tag text={c.framework} color="blueLight" isRemovable={false} />
+              <Tag text={c.framework} color="blueLight" />
             </Inline>
 
             <Text>{c.detail}</Text>
 
-            {c.name === 'Dual reviewer sign-off' && check.approvals.length > 0 && (
+            {c.name === reviewerControl && check.approvals.length > 0 && (
               <Stack space="space.050">
                 {check.approvals.map((approval) => (
                   <Inline key={approval.accountId} space="space.075" alignBlock="center" shouldWrap>
@@ -332,13 +281,9 @@ function Panel() {
         <Stack space="space.150">
           <Heading size="small">Audit Packet · {packet.generatedAt}</Heading>
           <Text size="small">{packet.summary}</Text>
-          <CodeBlock
-            language="json"
-            showLineNumbers
-            text={JSON.stringify(packet, null, 2)}
-          />
+          <CodeBlock language="json" showLineNumbers text={JSON.stringify(packet, null, 2)} />
           <Heading size="xsmall">
-            Independent Offline SHA-256 Verifier (save JSON as {check.issueKey}-audit.json)
+            Entry SHA-256 Checksum &amp; Binding Verifier (save JSON as {check.issueKey}-audit.json)
           </Heading>
           <CodeBlock language="bash" text={verifySnippet} />
           <Text size="small" color="color.text.subtle">
@@ -363,7 +308,7 @@ function Panel() {
                   </Text>
                 </SectionMessage>
 
-                {missingRisk && (
+                {canAddRisk && (
                   <Stack space="space.075">
                     <Checkbox
                       label="Add risk tier label"
@@ -372,7 +317,7 @@ function Panel() {
                     />
                     {applyRisk && (
                       <Select
-                        inputId="auditgate-remediate-risk"
+                        id="auditgate-remediate-risk"
                         options={RISK_OPTIONS}
                         value={selectedRiskOption}
                         onChange={(opt) => {
@@ -384,20 +329,31 @@ function Panel() {
                   </Stack>
                 )}
 
-                {missingRollback && (
+                {canAppendRollback && (
                   <Checkbox
                     label="Append Rollback plan template paragraph (TBD placeholder)"
                     isChecked={applyRollback}
                     onChange={(e) => setApplyRollback(Boolean(e.target.checked))}
                   />
                 )}
+                {missingRollback && check.hasRollbackLine && (
+                  <Text size="small" color="color.text.subtle">
+                    An existing Rollback: line is already present — edit it directly in Jira to meet the{' '}
+                    {preset.minRollbackChars}-character requirement.
+                  </Text>
+                )}
 
-                {missingEvidence && (
+                {canAppendEvidence && (
                   <Checkbox
                     label="Append Evidence template paragraph (TBD placeholder)"
                     isChecked={applyEvidence}
                     onChange={(e) => setApplyEvidence(Boolean(e.target.checked))}
                   />
+                )}
+                {missingEvidence && check.hasEvidenceLine && (
+                  <Text size="small" color="color.text.subtle">
+                    An existing Evidence: line is already present — edit it directly in Jira or attach a file.
+                  </Text>
                 )}
 
                 <Stack space="space.050">

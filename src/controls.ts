@@ -1,4 +1,31 @@
 import { createHash } from 'node:crypto';
+import {
+  getPolicyPreset,
+  isPolicyId,
+  isRiskLabel,
+  POLICY,
+  POLICY_PRESETS,
+  remediationTemplateLines,
+  reviewerControlName,
+  type PolicyId,
+  type PolicyPreset,
+  type RemediationOptions,
+  type RiskLabel,
+} from './policy-shared';
+
+export {
+  getPolicyPreset,
+  isPolicyId,
+  isRiskLabel,
+  POLICY,
+  POLICY_PRESETS,
+  remediationTemplateLines,
+  reviewerControlName,
+  type PolicyId,
+  type PolicyPreset,
+  type RemediationOptions,
+  type RiskLabel,
+};
 
 export type Project = { id: string; key: string };
 export type Adf = {
@@ -22,56 +49,6 @@ export type Issue = {
 };
 export type Review = { accountId: string; at: string; simulated: boolean };
 export type Reviews = { revision: string; approvals: Review[] };
-export const POLICY = 'AuditGate / Fintech change control v1';
-
-export type PolicyId = 'standard' | 'strict' | 'sandbox';
-export type PolicyPreset = {
-  id: PolicyId;
-  name: string;
-  policyVersion: string;
-  description: string;
-  minReviewers: number;
-  minRollbackChars: number;
-  requireAttachment: boolean;
-};
-
-export const POLICY_PRESETS: Record<PolicyId, PolicyPreset> = {
-  standard: {
-    id: 'standard',
-    name: 'Fintech PCI-DSS / SOC 2 (Default)',
-    policyVersion: POLICY,
-    description: '2 distinct Jira reviewers, 16-char rollback plan, and link or attachment evidence.',
-    minReviewers: 2,
-    minRollbackChars: 16,
-    requireAttachment: false,
-  },
-  strict: {
-    id: 'strict',
-    name: 'Strict High-Assurance',
-    policyVersion: 'AuditGate / Fintech change control v1 (strict)',
-    description: '2 distinct Jira reviewers, 32-char rollback plan, and direct Jira file attachment required.',
-    minReviewers: 2,
-    minRollbackChars: 32,
-    requireAttachment: true,
-  },
-  sandbox: {
-    id: 'sandbox',
-    name: 'Lightweight Dev Sandbox',
-    policyVersion: 'AuditGate / Fintech change control v1 (sandbox)',
-    description: '1 Jira reviewer, 16-char rollback plan, and link or attachment evidence.',
-    minReviewers: 1,
-    minRollbackChars: 16,
-    requireAttachment: false,
-  },
-};
-
-export function isPolicyId(value: unknown): value is PolicyId {
-  return value === 'standard' || value === 'strict' || value === 'sandbox';
-}
-
-export function getPolicyPreset(policyId: PolicyId = 'standard'): PolicyPreset {
-  return POLICY_PRESETS[policyId] ?? POLICY_PRESETS.standard;
-}
 
 // Canonical JSON keeps object key order independent of Jira and KVS serialization.
 export function sha256(value: unknown) {
@@ -138,10 +115,13 @@ export function evaluate(issue: Issue, reviews?: Reviews, demo = false, policyId
   const tiers = labels.map((l) => l.toLowerCase()).filter((l) => /^risk-(high|medium|low)$/.test(l));
   const risk = tiers.length === 1 ? tiers[0].slice(5) : 'unclassified';
   const text = descriptionText(description);
-  const rollback = text.match(/^\s*rollback(?: plan)?[ \t]*:[ \t]*(.+)$/im)?.[1].trim() ?? '';
+  const rollbackMatch = text.match(/^\s*rollback(?: plan)?[ \t]*:[ \t]*(.*)$/im);
+  const hasRollbackLine = rollbackMatch !== null;
+  const rollback = rollbackMatch?.[1].trim() ?? '';
   const plan =
     rollback.length >= preset.minRollbackChars &&
     !/^(?:tbd|todo|none|n\/a|pending|not (?:applicable|available))\b/i.test(rollback);
+  const hasEvidenceLine = /^\s*evidence[ \t]*:/im.test(text);
   const links = [...text.matchAll(/^[ \t]*evidence[ \t]*:[ \t]*(https:\/\/[^\s<>]+)/gim)]
     .map((m) => m[1])
     .filter((s) => {
@@ -153,7 +133,7 @@ export function evaluate(issue: Issue, reviews?: Reviews, demo = false, policyId
   const evidencePass = preset.requireAttachment ? files.length > 0 : !!(files.length || links.length);
   const controls = [
     {
-      name: 'Dual reviewer sign-off',
+      name: reviewerControlName(preset.minReviewers),
       framework: 'SOC 2 · CC8.1',
       pass: approvals.length >= preset.minReviewers,
       detail: `${approvals.length} of ${preset.minReviewers} distinct Jira reviewer${preset.minReviewers === 1 ? '' : 's'} signed this revision.`,
@@ -173,7 +153,9 @@ export function evaluate(issue: Issue, reviews?: Reviews, demo = false, policyId
       pass: plan,
       detail: plan
         ? rollback
-        : `Add a “Rollback: …” line with at least ${preset.minRollbackChars} characters of recovery instructions.`,
+        : hasRollbackLine
+          ? `Edit the existing “Rollback:” line to provide at least ${preset.minRollbackChars} characters of non-placeholder recovery instructions.`
+          : `Add a “Rollback: …” line with at least ${preset.minRollbackChars} characters of recovery instructions.`,
     },
     {
       name: 'Evidence',
@@ -205,6 +187,8 @@ export function evaluate(issue: Issue, reviews?: Reviews, demo = false, policyId
     risk,
     highRisk: tiers.includes('risk-high'),
     hasRiskLabels: tiers.length > 0,
+    hasRollbackLine,
+    hasEvidenceLine,
     rollback,
     links,
     files,
@@ -215,29 +199,6 @@ export function evaluate(issue: Issue, reviews?: Reviews, demo = false, policyId
   };
 }
 export type Check = ReturnType<typeof evaluate>;
-
-export type RiskLabel = 'risk-high' | 'risk-medium' | 'risk-low';
-export type RemediationOptions = {
-  addRiskLabel?: RiskLabel;
-  addRollbackTemplate?: boolean;
-  addEvidenceTemplate?: boolean;
-};
-
-const VALID_RISK_LABELS = new Set<string>(['risk-high', 'risk-medium', 'risk-low']);
-
-export function isRiskLabel(value: unknown): value is RiskLabel {
-  return typeof value === 'string' && VALID_RISK_LABELS.has(value);
-}
-
-export function remediationTemplateLines(policyId: PolicyId = 'standard') {
-  const preset = getPolicyPreset(policyId);
-  return {
-    rollback: `Rollback: TBD — replace with concrete recovery steps (min ${preset.minRollbackChars} chars)`,
-    evidence: preset.requireAttachment
-      ? 'Evidence: TBD — attach a test or approval artifact directly to this Jira issue'
-      : 'Evidence: TBD — replace with https:// link to test run or attach a file to Jira',
-  };
-}
 
 function toAdfDoc(description: Adf | string | null): Adf {
   if (description && typeof description === 'object' && description.type === 'doc') {
@@ -265,12 +226,13 @@ function toAdfDoc(description: Adf | string | null): Adf {
 }
 
 /**
- * Builds a non-destructive Jira field patch for Guided Remediation.
- * Never fabricates approvals, never inserts passing placeholder text,
- * and never alters existing conflicting risk labels without explicit manual cleanup.
+ * Builds an atomic, non-destructive Jira update payload for Guided Remediation.
+ * Uses Jira `update.labels` (`add`) instead of overwriting all labels, never fabricates
+ * approvals or passing placeholders, and refuses to duplicate an existing Rollback/Evidence line.
  */
 export function buildRemediationUpdate(issue: Issue, check: Check, options: RemediationOptions) {
   const fields: Record<string, unknown> = {};
+  const update: Record<string, unknown> = {};
   const applied: string[] = [];
 
   if (options.addRiskLabel) {
@@ -281,7 +243,7 @@ export function buildRemediationUpdate(issue: Issue, check: Check, options: Reme
         'Issue already has risk tier label(s). Remove conflicting risk labels manually in Jira before re-classifying.',
       );
     }
-    fields.labels = [...issue.fields.labels, options.addRiskLabel];
+    update.labels = [{ add: options.addRiskLabel }];
     applied.push(`Added label ${options.addRiskLabel}`);
   }
 
@@ -291,10 +253,20 @@ export function buildRemediationUpdate(issue: Issue, check: Check, options: Reme
   const evidenceFailed = check.missing.includes('Evidence');
 
   if (options.addRollbackTemplate && rollbackFailed) {
+    if (check.hasRollbackLine) {
+      throw new Error(
+        'An existing Rollback: line is already present. Edit that line directly in Jira instead of appending a duplicate template.',
+      );
+    }
     appendLines.push(templates.rollback);
     applied.push('Appended Rollback template placeholder (requires real recovery steps)');
   }
   if (options.addEvidenceTemplate && evidenceFailed) {
+    if (check.hasEvidenceLine) {
+      throw new Error(
+        'An existing Evidence: line is already present. Edit that line directly in Jira or attach a file instead of appending a duplicate template.',
+      );
+    }
     appendLines.push(templates.evidence);
     applied.push('Appended Evidence template placeholder (requires real HTTPS link or file attachment)');
   }
@@ -315,5 +287,9 @@ export function buildRemediationUpdate(issue: Issue, check: Check, options: Reme
     throw new Error('No eligible remediation changes selected for this issue.');
   }
 
-  return { fields, applied };
+  return {
+    ...(Object.keys(fields).length ? { fields } : {}),
+    ...(Object.keys(update).length ? { update } : {}),
+    applied,
+  };
 }

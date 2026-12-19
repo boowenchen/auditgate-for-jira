@@ -6,6 +6,7 @@ import {
   isPolicyId,
   isRiskLabel,
   POLICY_PRESETS,
+  reviewerControlName,
   revision,
   type Issue,
   type PolicyId,
@@ -19,8 +20,8 @@ import {
   getProject,
   projectIssues,
   requireEditor,
-  requireProjectEditor,
-  updateIssueFields,
+  requireProjectAdmin,
+  updateIssue,
 } from './jira';
 import {
   append,
@@ -35,6 +36,8 @@ import { clean, demoIssues, seed } from './demo';
 
 type Input = { issueKey?: string; projectKey?: string; fingerprint?: string };
 type Identity = { accountId?: string; principal?: { accountId?: string } };
+
+const MAX_LEDGER_ENTRIES_RETURNED = 50;
 
 function actor(ctx: Identity) {
   const id = ctx?.accountId ?? ctx?.principal?.accountId;
@@ -120,15 +123,20 @@ async function remediate(
   expected?: string,
 ) {
   actor(ctx);
-  const issue = await getIssue(issueKey);
-  const project = issue.fields.project.id;
+  const initial = await getIssue(issueKey);
+  const project = initial.fields.project.id;
   return exclusive('project:' + project, async () => {
-    await requireEditor(issue.id);
-    const check = await inspect(issue);
+    // Re-fetch inside the project write lease so concurrent Jira edits cannot be clobbered.
+    const freshIssue = await getIssue(issueKey);
+    await requireEditor(freshIssue.id);
+    const check = await inspect(freshIssue);
     if (expected !== undefined && expected !== check.fingerprint)
       throw new Error('The change or its reviews have changed. Refresh before applying remediation.');
-    const { fields, applied } = buildRemediationUpdate(issue, check, options);
-    await updateIssueFields(issue.key, fields);
+    const { fields, update: issueUpdate, applied } = buildRemediationUpdate(freshIssue, check, options);
+    await updateIssue(freshIssue.key, {
+      ...(fields ? { fields } : {}),
+      ...(issueUpdate ? { update: issueUpdate } : {}),
+    });
     return { message: applied.join(' · '), applied };
   });
 }
@@ -155,25 +163,30 @@ function computeWhatIf(
   const total = issues.length;
   const presetImpacts = PRESET_ORDER.map((presetId) => {
     const preset = POLICY_PRESETS[presetId];
-    let readyCount = 0;
-    let newlyBlocked = 0;
-    let newlyPassing = 0;
+    let immediateReadyCount = 0;
+    let projectedReadyCount = 0;
+    let projectedNewlyBlocked = 0;
+    let projectedNewlyPassing = 0;
     for (let i = 0; i < issues.length; i++) {
       const issue = issues[i];
       const currentCheck = currentChecks[i];
       const isDemo = demoIds.has(issue.id);
-      // Project existing valid approvals onto the candidate policy revision so What-if isolates
-      // threshold impact (reviewer count, rollback length, attachment requirement).
+
+      // 1. Honest immediate impact using stored approvals as-is (changing policy updates revision()).
+      const immediate = evaluate(issue, approvals[i], isDemo, presetId);
+      if (immediate.ready) immediateReadyCount++;
+
+      // 2. Projected steady-state impact after reviewers re-sign under the candidate policy.
       const projectedReviews: Reviews | undefined =
         presetId === activePolicyId
           ? approvals[i]
           : currentCheck.approvals.length
             ? { revision: revision(issue, presetId), approvals: currentCheck.approvals }
             : undefined;
-      const simulated = evaluate(issue, projectedReviews, isDemo, presetId);
-      if (simulated.ready) readyCount++;
-      if (currentCheck.ready && !simulated.ready) newlyBlocked++;
-      if (!currentCheck.ready && simulated.ready) newlyPassing++;
+      const projected = evaluate(issue, projectedReviews, isDemo, presetId);
+      if (projected.ready) projectedReadyCount++;
+      if (currentCheck.ready && !projected.ready) projectedNewlyBlocked++;
+      if (!currentCheck.ready && projected.ready) projectedNewlyPassing++;
     }
     return {
       id: preset.id,
@@ -182,10 +195,12 @@ function computeWhatIf(
       minReviewers: preset.minReviewers,
       minRollbackChars: preset.minRollbackChars,
       requireAttachment: preset.requireAttachment,
-      readyCount,
-      score: total ? Math.round((100 * readyCount) / total) : null,
-      newlyBlocked,
-      newlyPassing,
+      immediateReadyCount,
+      immediateScore: total ? Math.round((100 * immediateReadyCount) / total) : null,
+      projectedReadyCount,
+      projectedScore: total ? Math.round((100 * projectedReadyCount) / total) : null,
+      projectedNewlyBlocked,
+      projectedNewlyPassing,
       active: presetId === activePolicyId,
     };
   });
@@ -209,6 +224,7 @@ export async function dashboard(
     readPolicy(project.id),
     scan(project, change?.reconcile, change?.removed),
   ]);
+  const activePreset = POLICY_PRESETS[policyId];
   const demoIds = new Set(demos.map((d) => d.id));
   const checks = issues.map((issue, i) => evaluate(issue, approvals[i], demoIds.has(issue.id), policyId));
   const checksByIssueId = new Map(checks.map((c) => [c.issueId, c]));
@@ -231,7 +247,7 @@ export async function dashboard(
   });
 
   const controlNames = [
-    { name: 'Dual reviewer sign-off', framework: 'SOC 2 · CC8.1' },
+    { name: reviewerControlName(activePreset.minReviewers), framework: 'SOC 2 · CC8.1' },
     { name: 'Risk tier', framework: 'Fintech change control' },
     { name: 'Rollback plan', framework: 'PCI DSS · 6.5.1' },
     { name: 'Evidence', framework: 'PCI DSS · 6.5.1 / SOC 2 · CC8.1' },
@@ -247,28 +263,52 @@ export async function dashboard(
     return { name, framework, passed, failed };
   });
 
-  const entries = [...(ledger.entries ?? [])].reverse().map((entry) => {
-    const latestForIssue = ledger.latest.get(entry.issueId);
-    const liveCheck = checksByIssueId.get(entry.issueId);
-    const isLatestEntry = latestForIssue?.sequence === entry.sequence;
-    const isCurrent =
-      ledger.status.valid &&
-      isLatestEntry &&
-      !!liveCheck &&
-      liveCheck.fingerprint === entry.fingerprint;
-    const status: 'current' | 'superseded' | 'historical' = !ledger.status.valid
-      ? 'superseded'
-      : isCurrent
-        ? 'current'
-        : isLatestEntry && !liveCheck
-          ? 'historical'
-          : 'superseded';
-    return {
-      ...entry,
-      isCurrent,
-      status,
-    };
-  });
+  const allLedgerEntries = ledger.entries ?? [];
+  const ledgerTotalEntries = allLedgerEntries.length;
+  // Fail-closed redaction: only expose issueKey/actor for issues visible in the caller's Jira scan.
+  const entries = [...allLedgerEntries]
+    .reverse()
+    .slice(0, MAX_LEDGER_ENTRIES_RETURNED)
+    .map((entry) => {
+      const liveCheck = checksByIssueId.get(entry.issueId);
+      if (!liveCheck) {
+        return {
+          seq: entry.sequence,
+          sequence: entry.sequence,
+          issueKey: 'Restricted',
+          actor: 'Restricted',
+          at: entry.at,
+          demo: false,
+          previousHash: entry.previousHash,
+          hash: entry.hash,
+          isCurrent: false,
+          state: 'restricted' as const,
+          status: 'restricted' as const,
+          restricted: true,
+        };
+      }
+      const latestForIssue = ledger.latest.get(entry.issueId);
+      const isLatestEntry = latestForIssue?.sequence === entry.sequence;
+      const isCurrent =
+        ledger.status.valid && isLatestEntry && liveCheck.fingerprint === entry.fingerprint;
+      const state: 'current' | 'superseded' = isCurrent ? 'current' : 'superseded';
+      return {
+        seq: entry.sequence,
+        sequence: entry.sequence,
+        issueId: entry.issueId,
+        issueKey: entry.issueKey,
+        actor: entry.actor,
+        at: entry.at,
+        demo: entry.demo,
+        fingerprint: entry.fingerprint,
+        previousHash: entry.previousHash,
+        hash: entry.hash,
+        isCurrent,
+        state,
+        status: state,
+        restricted: false,
+      };
+    });
 
   const ready = rows.filter((r) => r.ready).length;
   const attested = rows.filter((r) => r.attested).length;
@@ -299,8 +339,9 @@ export async function dashboard(
     demoCount: demos.length,
     message: change?.message,
     policyId,
-    policy: POLICY_PRESETS[policyId],
+    policy: activePreset,
     entries,
+    ledgerTotalEntries,
     controlStats,
     whatIfSummary,
   };
@@ -362,7 +403,7 @@ resolver.define('savePolicy', async ({ context, payload }) => {
   if (!isPolicyId(policyId)) throw new Error('Unsupported policy preset.');
   const project = await getProject(context.extension.project.key);
   await exclusive('project:' + project.id, async () => {
-    await requireProjectEditor(project.id);
+    await requireProjectAdmin(project.id);
     await writePolicy(project.id, policyId);
   });
   return dashboard(project, {

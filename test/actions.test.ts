@@ -70,6 +70,7 @@ const scope = { projectKey: 'PAY' };
 const issues = new Map<string, Issue>();
 const issue = () => issues.get('1')!;
 let canEdit = true;
+let canAdmin = true;
 let canBrowse = true;
 const response = (body: unknown, status = 200) => ({
   ok: status < 400,
@@ -77,7 +78,7 @@ const response = (body: unknown, status = 200) => ({
   json: async () => structuredClone(body),
 });
 beforeEach(() => {
-  canEdit = canBrowse = true;
+  canEdit = canAdmin = canBrowse = true;
   store.clear();
   issues.clear();
   issues.set('1', {
@@ -98,7 +99,12 @@ beforeEach(() => {
       if (!canBrowse) return response({ errorMessages: ['Denied'] }, 403);
       if (url === 'project/PAY') return response(project);
       if (url === 'mypermissions')
-        return response({ permissions: { EDIT_ISSUES: { havePermission: canEdit } } });
+        return response({
+          permissions: {
+            EDIT_ISSUES: { havePermission: canEdit },
+            ADMINISTER_PROJECTS: { havePermission: canAdmin },
+          },
+        });
       if (url === 'issue/createmeta/101/issuetypes')
         return response({ issueTypes: [{ name: 'Task', id: '3', subtask: false }] });
       if (url === 'issue/bulk') {
@@ -131,9 +137,17 @@ beforeEach(() => {
         }
         if (init.method === 'PUT') {
           const existing = issues.get(id)!;
+          const nextLabels = [...existing.fields.labels];
+          for (const op of (body.update?.labels ?? []) as { add?: string }[]) {
+            if (op.add && !nextLabels.includes(op.add)) nextLabels.push(op.add);
+          }
           issues.set(id, {
             ...existing,
-            fields: { ...existing.fields, ...(body.fields ?? {}) },
+            fields: {
+              ...existing.fields,
+              ...(body.fields ?? {}),
+              ...(body.update?.labels ? { labels: nextLabels } : {}),
+            },
           });
           return response(null, 204);
         }
@@ -391,11 +405,19 @@ describe('demo lifecycle', () => {
 });
 
 describe('v2.2 ledger explorer, drift, policy presets, what-if and remediation', () => {
-  it('returns reverse-chronological ledger entries with current, superseded and historical states', async () => {
+  it('redacts restricted or invisible issues in ledger entries while preserving chain hash fields', async () => {
     await reviewed();
     const first = await audit_record_attestation(input, actor);
     expect((await room()).entries).toEqual([
-      expect.objectContaining({ sequence: 1, issueKey: 'PAY-1', isCurrent: true, status: 'current' }),
+      expect.objectContaining({
+        seq: 1,
+        sequence: 1,
+        issueKey: 'PAY-1',
+        actor: actor.accountId,
+        isCurrent: true,
+        state: 'current',
+        restricted: false,
+      }),
     ]);
 
     issue().fields.summary = 'Edited after attestation #1';
@@ -407,28 +429,68 @@ describe('v2.2 ledger explorer, drift, policy presets, what-if and remediation',
     const driftedRoom = await room();
     expect(driftedRoom.rows[0].drifted).toBe(true);
     expect(driftedRoom.entries[0]).toMatchObject({
-      sequence: 1,
+      seq: 1,
       isCurrent: false,
-      status: 'superseded',
+      state: 'superseded',
+      restricted: false,
     });
 
     await reviewed();
     await audit_record_attestation(input, actor);
     const reattestedRoom = await room();
-    expect(reattestedRoom.entries.map((e) => [e.sequence, e.status])).toEqual([
+    expect(reattestedRoom.entries.map((e) => [e.seq, e.state])).toEqual([
       [2, 'current'],
       [1, 'superseded'],
     ]);
 
+    // Caller without visibility into PAY-1 (empty visible JQL result) sees redacted entries only.
     issues.clear();
-    const historicalRoom = await room();
-    expect(historicalRoom.entries.map((e) => [e.sequence, e.status])).toEqual([
-      [2, 'historical'],
-      [1, 'superseded'],
-    ]);
+    const redactedRoom = await room();
+    expect(redactedRoom.ledgerTotalEntries).toBe(2);
+    for (const entry of redactedRoom.entries) {
+      expect(entry.issueKey).toBe('Restricted');
+      expect(entry.actor).toBe('Restricted');
+      expect(entry.state).toBe('restricted');
+      expect(entry.restricted).toBe(true);
+      expect('issueId' in entry).toBe(false);
+      expect('fingerprint' in entry).toBe(false);
+      expect(entry.hash).toMatch(/^[a-f0-9]{64}$/);
+      expect(entry.previousHash).toMatch(/^[a-f0-9]{64}$/);
+      expect(entry.at).toBeTruthy();
+    }
   });
 
-  it('computes controlStats and whatIfSummary accurately across seeded demo issues', async () => {
+  it('caps dashboard ledger entries to the latest 50 blocks and reports ledgerTotalEntries', async () => {
+    const { createEntry, empty } = await import('../src/chain');
+    const { evaluate } = await import('../src/controls');
+    const readyCheck = evaluate(
+      issue(),
+      {
+        revision: (await audit_check_issue(input)).revision,
+        approvals: [
+          { accountId: 'a', at: '2026-12-14T00:00:00Z', simulated: false },
+          { accountId: 'b', at: '2026-12-14T00:00:00Z', simulated: false },
+        ],
+      },
+      false,
+    );
+    let head = empty;
+    for (let seq = 1; seq <= 55; seq++) {
+      const entry = createEntry(readyCheck, 'editor', head, `2026-12-14T00:00:${String(seq % 60).padStart(2, '0')}Z`);
+      store.set(`entry:101:${seq}`, entry);
+      head = { count: seq, hash: entry.hash };
+    }
+    store.set('head:101', head);
+
+    const data = await room();
+    expect(data.integrity.valid).toBe(true);
+    expect(data.ledgerTotalEntries).toBe(55);
+    expect(data.entries).toHaveLength(50);
+    expect(data.entries[0].seq).toBe(55);
+    expect(data.entries[49].seq).toBe(6);
+  });
+
+  it('computes controlStats and separates immediate vs projected post-reapproval what-if impacts', async () => {
     issues.clear();
     const data = await room('seed');
     expect(data.policyId).toBe('standard');
@@ -439,22 +501,30 @@ describe('v2.2 ledger explorer, drift, policy presets, what-if and remediation',
     expect(data.whatIfSummary.currentExposure).toBe(6);
     expect(data.whatIfSummary.readyHighRiskCount).toBe(3);
     expect(data.whatIfSummary.projectedExposure).toBe(3);
+
+    const standardImpact = data.whatIfSummary.presetImpacts.find((p) => p.id === 'standard')!;
     const strictImpact = data.whatIfSummary.presetImpacts.find((p) => p.id === 'strict')!;
     const sandboxImpact = data.whatIfSummary.presetImpacts.find((p) => p.id === 'sandbox')!;
-    expect(strictImpact.readyCount).toBe(0);
-    expect(strictImpact.newlyBlocked).toBe(6);
-    expect(sandboxImpact.readyCount).toBeGreaterThan(data.ready);
-    expect(sandboxImpact.newlyPassing).toBeGreaterThan(0);
+    expect(standardImpact.immediateReadyCount).toBe(6);
+    expect(standardImpact.projectedReadyCount).toBe(6);
+    expect(strictImpact.immediateReadyCount).toBe(0);
+    expect(strictImpact.projectedReadyCount).toBe(0);
+    expect(strictImpact.projectedNewlyBlocked).toBe(6);
+    expect(sandboxImpact.immediateReadyCount).toBe(0);
+    expect(sandboxImpact.projectedReadyCount).toBeGreaterThan(data.ready);
+    expect(sandboxImpact.projectedNewlyPassing).toBeGreaterThan(0);
   });
 
-  it('saves per-project policy presets with EDIT_ISSUES enforcement and restores default cleanly', async () => {
-    canEdit = false;
-    await expect(ui('savePolicy', 'policy', actor.accountId, undefined, { policyId: 'strict' })).rejects.toThrow(
-      'Edit Issues',
-    );
+  it('requires ADMINISTER_PROJECTS for savePolicy and updates policy-aware control stats', async () => {
+    // Ordinary editor (EDIT_ISSUES=true, ADMINISTER_PROJECTS=false) must be denied.
+    canEdit = true;
+    canAdmin = false;
+    await expect(
+      ui('savePolicy', 'policy', actor.accountId, undefined, { policyId: 'strict' }),
+    ).rejects.toThrow('Administer Projects');
     expect(store.has('policy:101')).toBe(false);
 
-    canEdit = true;
+    canAdmin = true;
     await expect(
       ui('savePolicy', 'policy', actor.accountId, undefined, { policyId: 'unknown' }),
     ).rejects.toThrow('Unsupported policy');
@@ -471,6 +541,7 @@ describe('v2.2 ledger explorer, drift, policy presets, what-if and remediation',
     });
     expect(store.get('policy:101')).toBe('sandbox');
     expect(sandboxRoom.policyId).toBe('sandbox');
+    expect(sandboxRoom.controlStats[0].name).toBe('Single reviewer sign-off');
     await sign('reviewer-1');
     expect((await audit_check_issue(input)).ready).toBe(true);
     await expect(sign('reviewer-2')).rejects.toThrow('all required reviewers');
@@ -482,7 +553,7 @@ describe('v2.2 ledger explorer, drift, policy presets, what-if and remediation',
     expect(resetRoom.policyId).toBe('standard');
   });
 
-  it('enforces EDIT_ISSUES, fingerprint freshness, and non-forged updates in remediateIssue', async () => {
+  it('enforces EDIT_ISSUES, in-lease re-fetch race detection, atomic label add, and non-forged templates in remediateIssue', async () => {
     issue().fields.labels = ['payments'];
     issue().fields.description = 'Change scope only';
     const initial = await audit_check_issue(input);
@@ -497,23 +568,45 @@ describe('v2.2 ledger explorer, drift, policy presets, what-if and remediation',
     expect(issue().fields.labels).toEqual(['payments']);
 
     canEdit = true;
+    // Simulate a concurrent edit happening between the initial pre-lock read and the in-lease re-fetch.
+    const baseImpl = requestJira.getMockImplementation()!;
+    let issueGetCalls = 0;
+    requestJira.mockImplementation(async (path, init) => {
+      if (path.startsWith('/rest/api/3/issue/PAY-1') && init.method === 'GET') {
+        issueGetCalls++;
+        if (issueGetCalls === 2) {
+          issue().fields.summary = 'Edited concurrently before lease acquired';
+        }
+      }
+      return baseImpl(path, init);
+    });
     await expect(
-      ui('remediateIssue', 'remediate', actor.accountId, 'stale-fingerprint', {
+      ui('remediateIssue', 'remediate', actor.accountId, initial.fingerprint, {
         addRiskLabel: 'risk-high',
       }),
     ).rejects.toThrow('Refresh');
+    requestJira.mockImplementation(baseImpl);
 
+    const refreshed = await audit_check_issue(input);
     const result = await ui<{ packet: Packet; applied: string[] }>(
       'remediateIssue',
       'remediate',
       actor.accountId,
-      initial.fingerprint,
+      refreshed.fingerprint,
       {
         addRiskLabel: 'risk-high',
         addRollbackTemplate: true,
         addEvidenceTemplate: true,
       },
     );
+    const putCall = requestJira.mock.calls.find(
+      ([path, init]) => path === '/rest/api/3/issue/PAY-1' && init.method === 'PUT',
+    );
+    expect(putCall).toBeTruthy();
+    const putBody = JSON.parse(putCall![1].body);
+    expect(putBody.update).toEqual({ labels: [{ add: 'risk-high' }] });
+    expect(putBody.fields.labels).toBeUndefined();
+
     expect(result.applied).toHaveLength(3);
     expect(issue().fields.labels).toEqual(['payments', 'risk-high']);
     expect(result.packet.check.risk).toBe('high');

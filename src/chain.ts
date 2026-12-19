@@ -63,7 +63,7 @@ export function offlineVerifySnippet(issueKey: string) {
   return [
     `node -e "const fs=require('fs'),c=require('crypto'),s=v=>Array.isArray(v)?v.map(s):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,s(v[k])])):v;`,
     `const p=JSON.parse(fs.readFileSync('${file}','utf8')),a=p.attestation??p.priorAttestation,{hash,...b}=a||{};`,
-    `console.log({entryValid:!!a&&c.createHash('sha256').update(JSON.stringify(s(b))).digest('hex')===hash,drifted:Boolean(p.drifted),headHash:p.integrity.headHash});"`,
+    `console.log({entryChecksumValid:!!a&&c.createHash('sha256').update(JSON.stringify(s(b))).digest('hex')===hash,bindingMatchesCheck:!!a&&a.fingerprint===p.check.fingerprint,drifted:Boolean(p.drifted),headHash:p.integrity.headHash});"`,
   ].join('\n');
 }
 

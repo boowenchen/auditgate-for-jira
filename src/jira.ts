@@ -50,16 +50,19 @@ export async function requireEditor(id: string) {
     throw new Error('Edit Issues permission is required to sign or attest.');
 }
 
-export async function requireProjectEditor(projectId: string) {
-  const access = await jira<{ permissions: { EDIT_ISSUES: { havePermission: boolean } } }>(
-    route`/rest/api/3/mypermissions?projectId=${projectId}&permissions=EDIT_ISSUES`,
+export async function requireProjectAdmin(projectId: string) {
+  const access = await jira<{ permissions: { ADMINISTER_PROJECTS?: { havePermission: boolean } } }>(
+    route`/rest/api/3/mypermissions?projectId=${projectId}&permissions=ADMINISTER_PROJECTS`,
   );
-  if (!access.permissions.EDIT_ISSUES?.havePermission)
-    throw new Error('Edit Issues permission is required to update project policy.');
+  if (!access.permissions.ADMINISTER_PROJECTS?.havePermission)
+    throw new Error('Administer Projects permission is required to update project policy.');
 }
 
-export function updateIssueFields(issueKey: unknown, fields: Record<string, unknown>) {
-  return jira<void>(route`/rest/api/3/issue/${key(issueKey, 'issue')}`, 'PUT', { fields });
+export function updateIssue(
+  issueKey: unknown,
+  payload: { fields?: Record<string, unknown>; update?: Record<string, unknown> },
+) {
+  return jira<void>(route`/rest/api/3/issue/${key(issueKey, 'issue')}`, 'PUT', payload);
 }
 
 const scanLimit = 50;
