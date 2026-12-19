@@ -25,7 +25,7 @@
 2. **GitHub Repository:** `https://github.com/boowenchen/auditgate-for-jira`
 3. **3-Minute Judge Verification Pack (`JUDGES.md`):** `https://github.com/boowenchen/auditgate-for-jira/blob/main/JUDGES.md`
 4. **Live `rovo:mcp` OAuth 2.1 Transcript (`docs/mcp-live-proof.json`):** `https://github.com/boowenchen/auditgate-for-jira/blob/main/docs/mcp-live-proof.json`
-5. **Demo Video (1080p YouTube, ~3:30):** `<REPLACE_WITH_UPLOADED_V2.2_YOUTUBE_URL>`
+5. **Demo Video (1080p YouTube, 3:27):** `https://youtu.be/ODiEO_Cb2SQ`
 
 ---
 
