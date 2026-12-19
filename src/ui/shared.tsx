@@ -12,26 +12,72 @@ export const card = xcss({
   padding: 'space.200',
 });
 
+export const kpiCard = xcss({
+  backgroundColor: 'color.background.neutral.subtle',
+  borderRadius: 'radius.large',
+  borderWidth: 'border.width',
+  borderStyle: 'solid',
+  borderColor: 'color.border',
+  padding: 'space.200',
+  minWidth: '200px',
+});
+
+export const chartCard = xcss({
+  backgroundColor: 'color.background.neutral.subtle',
+  borderRadius: 'radius.large',
+  borderWidth: 'border.width',
+  borderStyle: 'solid',
+  borderColor: 'color.border',
+  padding: 'space.200',
+  minWidth: '320px',
+});
+
+export const tabPanelBox = xcss({
+  paddingBlockStart: 'space.200',
+  width: '100%',
+});
+
+export const filterBox = xcss({
+  minWidth: '220px',
+});
+
+export const policySelectBox = xcss({
+  minWidth: '320px',
+});
+
+export function shortHash(hash: string, length = 12) {
+  return hash.length > length ? hash.slice(0, length) : hash;
+}
+
 export function useView<T>(name: 'panel' | 'room') {
-  const invoke =
-    makeInvoke<Record<string, (payload: { operation: string; fingerprint?: string }) => T>>();
+  const invoke = makeInvoke<Record<string, (payload: Record<string, unknown>) => T>>();
   const [data, setData] = useState<T>();
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
-  async function load(operation = 'refresh', fingerprint?: string) {
+
+  async function run(resolverName: string, payload: Record<string, unknown>) {
     setBusy(true);
     setError('');
     try {
-      setData(await invoke(name, { operation, fingerprint }));
+      const next = await invoke(resolverName, payload);
+      setData(next);
+      return next;
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load AuditGate. Check Jira permissions.');
+      return undefined;
     } finally {
       setBusy(false);
     }
   }
+
+  function load(operation = 'refresh', fingerprint?: string) {
+    return run(name, { operation, fingerprint });
+  }
+
   useEffect(() => {
     void load();
   }, [name]);
+
   const feedback = error ? (
     <SectionMessage appearance="error" title="Could not complete the request">
       <Text>{error}</Text>
@@ -43,7 +89,8 @@ export function useView<T>(name: 'panel' | 'room') {
       <Text>Checking Jira and verifying the ledger…</Text>
     </Inline>
   ) : null;
-  return { data, busy, load, feedback };
+
+  return { data, busy, load, run, feedback };
 }
 
 export function ChainBadge({ status }: { status: Verification }) {

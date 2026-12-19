@@ -1,7 +1,7 @@
 import { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
 import { type Issue, type Project, revision } from './controls';
-import { exclusive, reviewKey } from './storage';
+import { exclusive, readPolicy, reviewKey } from './storage';
 import { jira, JiraError } from './jira';
 
 type Scenario = [
@@ -208,6 +208,7 @@ export function seed(project: Project) {
       issueIdsOrKeys: created.map((s) => s.id),
       fields: ['project', 'summary', 'description', 'labels', 'attachment'],
     });
+    const policyId = await readPolicy(project.id);
     const txn = kvs.transact();
     let initialized = 0;
     for (const issue of saved.issues) {
@@ -223,7 +224,7 @@ export function seed(project: Project) {
         at: new Date().toISOString(),
         simulated: true,
       }));
-      txn.set(reviewKey(issue.id), { revision: revision(issue), approvals });
+      txn.set(reviewKey(issue.id), { revision: revision(issue, policyId), approvals });
       initialized++;
     }
     if (initialized) await txn.execute();

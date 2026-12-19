@@ -1,7 +1,8 @@
 # AuditGate for Jira — 3-Minute Judge Verification Pack
 
 > **Forge App ID:** `ari:cloud:ecosystem::app/0bd657bf-ee0a-4137-a459-be980dcfa807`
-> **Atlassian Codegeist 2026** · Primary Category: **Apps for Specialized Industries** · Bonus Category: **Best app with Atlassian MCP** · Architecture: **Runs on Atlassian Eligible** (`v2.1.0`, `nodejs24.x`, zero external egress)
+> **Atlassian Codegeist 2026** · Primary Category: **Apps for Specialized Industries** · Bonus Category: **Best app with Atlassian MCP** · Architecture: **Runs on Atlassian Eligible** (`nodejs24.x`, zero external egress)
+> **Environment Prerequisite:** **Requires Jira Cloud site with Rovo enabled** (for Rovo Chat agent and external `rovo:mcp` verification; Jira Control Room and Issue Panel work on any Jira Cloud site).
 >
 > - **1-Click Production Forge Install (Jira Cloud):** [Install AuditGate for Jira v2.1.0](https://developer.atlassian.com/console/install/0bd657bf-ee0a-4137-a459-be980dcfa807?signature=AYABeHjIkDxHra8XXbhrOk%2FI4%2FoAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBfEpAoqGJfh32BPvvOaFWiwAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDNvNhzfv64VtuBfoSwIBEIA7LSUAs1QtdQZ4OoucUso2lxI0DP1IJJCCd9WZxUy9fTIP%2BpnE6IHAD37n7bAlbvv9tPArKUC9OHNraMwAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFLoLEZk74YGWBMylH1WKN4AAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMD0HrSEDayxRrSfdYAgEQgDvza6sBLZRn2l7NZy3vrn%2FDN0pKlsZrax6JnET5tylXSJCq5cqaDySDnkBjT0ZEubIzktbeoGzc4mtjvwAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEATYY8GGWRPOclcqfjPAAlbcAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAzAHQb7IYoqO4SRDcECARCAO%2FYTqLvHobnJHrmAxCbiEFlJkp0v8LDaX16ebHaz2aT6rnQPdOrH38g3Yn%2BUQnRdK%2BvhOVJhSUJg6vxzAgAAAAAMAAAQAAAAAAAAAAAAAAAAAJAcBhbUh9%2FBGT3nyb%2FIbWT%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADKtBzgkPpYaj3FEAh5KcqW4ZmdA7crSXAKov40Q4xi9kh9hNuJBSy7F1X%2FCZ8Hqry%2FEPcIEXdXB%2BOz11RMKwvUHlV8%3D&product=jira)
 > - **Live Demo Site (`one-atlas-mrmy`, project `PLAT`):** [Open AuditGate Control Room](https://one-atlas-mrmy.atlassian.net/jira/software/projects/PLAT/apps/0bd657bf-ee0a-4137-a459-be980dcfa807/fa1c6154-08e2-491c-a709-f9252c53630b)
@@ -69,23 +70,29 @@ Before running the **External MCP Client** check below on a freshly installed Ji
 
 ### 0:00–0:30 · 1-Click Seed 12 Fintech Issues & Inspect Exposure
 1. Open your Jira project → **AuditGate Control Room** in the left navigation bar.
+   - *Jira navigation tip:* If **AuditGate Control Room** does not appear immediately in the project sidebar, click **`More`** or **`+ Add to navigation` → `Apps` → `AuditGate Control Room`**.
 2. Click **`Seed Demo Data`** once (~4 seconds; creates 12 realistic PCI-DSS / SOC 2 payment & incident issues in 3 parallel batches of 4).
-3. On a clean sandbox project, verify the instant Control Room KPIs:
-   - **12 evaluated issues**, **50% compliance score**, **6 high-risk unattested changes** (`6` passing/ready, `6` blocked on missing controls).
-   - Inspect **`Incident · Duplicate ACH credits`** to confirm blocked controls (missing dual review / evidence remediation cues).
+3. On a clean sandbox project, verify the instant Control Room KPIs and charts:
+   - **12 evaluated issues**, **50% compliance score**, **6 high-risk unattested changes** (`6` passing/ready, `6` blocked on missing controls), plus the native **Change readiness donut chart** and **Control pass vs gap hotspot bar chart**.
+   - Use the status filter or search box to inspect **`Incident · Duplicate ACH credits`** (missing dual review / evidence remediation cues), and explore the **`Attestation Ledger`** and **`Policy & MCP Readiness`** tabs (including live **What-if policy impact** simulation).
    - *(On the live enterprise `one-atlas-mrmy` `PLAT` demo site, Control Room loads in **< 1 second** via a single bounded 50-issue page scan with an explicit scope banner, avoiding Forge's 25-second timeout.)*
 
 ### 0:30–1:30 · Issue Panel `4/4` Pass + SHA-256 `Attestation #1` Chain Check
 1. Open a passing high-risk issue—for example **`PLAT-33520`** on the live `one-atlas-mrmy` site (already verified live with **`4/4` controls passing** and **`Attestation #1`**, SHA-256 `b30fd1eecf290d97...`), or **`Rotate acquirer token keys`** / **`Route 3DS challenges to secondary ACS`** in your freshly seeded sandbox.
-2. Open **Apps → AuditGate Compliance** inside the Jira issue panel. Expect all **4/4 deterministic controls** green:
+2. Open **Apps → AuditGate Compliance** inside the Jira issue panel.
+   - *Issue panel tip:* Jira collapses app panels by default when you open an issue—click the **Apps** icon near the top of the issue and choose **`AuditGate Compliance`** to expand it.
+   - Expect the 4-stage **`ProgressTracker`** and all **4/4 deterministic controls** green:
    - `Dual reviewer sign-off` (two distinct Jira account IDs bound to the exact issue revision fingerprint)
    - `Risk tier` (`risk-low` / `risk-medium` / `risk-high`)
    - `Rollback plan` (`Rollback:` line >= 16 characters)
    - `Evidence` (attachment metadata or `Evidence: https://…` line)
-3. Click **`Record attestation`** to append **`Attestation #1`** into the project's SHA-256 hash chain (genesis predecessor: 64 zeroes), then click **`Export Audit Packet`** to inspect the self-contained JSON proof + human-readable summary.
-4. Return to **AuditGate Control Room** and click **`Refresh & verify`**. Confirm high-risk unattested exposure drops by 1, attested count increments, and the chain badge reports **Verified** with a matching SHA-256 head.
+   - *(On any blocked issue, click **`Insert remediation template`** to preview and safely insert a risk label or `TBD` Rollback/Evidence placeholders using your own Jira permissions—never fabricating approvals or auto-passing controls.)*
+3. Click **`Record attestation`** to append **`Attestation #1`** into the project's SHA-256 hash chain (genesis predecessor: 64 zeroes), then click **`Export Audit Packet`** to inspect the syntax-highlighted JSON proof and copy the **3-line offline Node.js SHA-256 verifier**.
+4. Return to **AuditGate Control Room** and click **`Refresh & verify`**. Confirm high-risk unattested exposure drops by 1, attested count increments, the chain badge reports **Verified**, and the new block appears in the **`Attestation Ledger`** tab with its `previousHash → hash` link.
 
 ### 1:30–2:30 · Verify Rovo Chat (`rovo:agent` + `rovo:skill`) AND External MCP Client (`rovo:mcp`)
+
+> **Prerequisite:** **Requires Jira Cloud site with Rovo enabled** (plus the Admin `Enable tools` toggle above for external MCP clients).
 
 All 5 shared Forge tools are exposed identically across **Rovo Chat** (`rovo:agent` + packaged `rovo:skill` [`skills/auditgate/SKILL.md`](skills/auditgate/SKILL.md)) and external MCP clients (`rovo:mcp` + [`SKILL.md`](SKILL.md)):
 
@@ -199,8 +206,8 @@ On `2026-12-18`, we enabled `Expose tools to MCP-compatible apps` in Atlassian A
 | `tools/call` → `audit_list_gaps({"projectKey":"PLAT"})` | `200` | `scannedCount: 50`, `truncated: true`, `highRiskUnattested: 5`, exact missing controls per issue (`PLAT-33517`, `33515`, `33514`, `33511`, `33510`) |
 | `tools/call` → `audit_verify_chain({"projectKey":"PLAT"})` | `200` | `{"valid": true, "count": 1, "headHash": "b30fd1eecf290d9764f3a2a8be18c3c67c1ab9b2470e8ea32061136979e6f263"}` |
 
-### 2:30–3:00 · Prove Revision Freshness & 1-Click Reset
-1. Edit the **Summary** of the attested demo issue and refresh the **AuditGate Compliance** panel. Confirm prior approvals and the attestation immediately show as stale for the edited revision while the historical ledger remains cryptographically valid.
+### 2:30–3:00 · Prove Revision Freshness (Drift Alert) & 1-Click Reset
+1. Edit the **Summary** of the attested demo issue and refresh the **AuditGate Compliance** panel. Confirm the amber **Revision drifted since Attestation `#N`** warning banner appears immediately—preserving the immutable prior block hash in the ledger (`Superseded` in the **Attestation Ledger** tab) while requiring renewed review and re-attestation for the edited revision.
 2. In **AuditGate Control Room**, click **`Clean Demo Data`** (1-click reset). Confirm all 12 tracked demo issues are removed cleanly while the append-only SHA-256 audit ledger is preserved.
 
 ---

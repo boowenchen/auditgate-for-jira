@@ -129,18 +129,32 @@ beforeEach(() => {
           issues.delete(id);
           return response(null, 204);
         }
+        if (init.method === 'PUT') {
+          const existing = issues.get(id)!;
+          issues.set(id, {
+            ...existing,
+            fields: { ...existing.fields, ...(body.fields ?? {}) },
+          });
+          return response(null, 204);
+        }
         return response(issues.get(id));
       }
       throw new Error('Unexpected Jira request ' + path);
     });
 });
 
-function ui<T>(functionKey: string, operation: string, user = actor.accountId, fingerprint?: string) {
+function ui<T>(
+  functionKey: string,
+  operation: string,
+  user = actor.accountId,
+  fingerprint?: string,
+  extra: Record<string, unknown> = {},
+) {
   return handler(
     {
       call: {
         functionKey,
-        payload: { operation, fingerprint, accountId: 'spoof', issueKey: 'PAY-999' },
+        payload: { operation, fingerprint, accountId: 'spoof', issueKey: 'PAY-999', ...extra },
       },
       context: { extension: { project, issue: { key: input.issueKey } } },
     },
@@ -373,5 +387,191 @@ describe('demo lifecycle', () => {
     expect((await room('clean')).demoCount).toBe(2);
     expect([...issues.keys()]).toEqual(['1', '2', '3']);
     expect((await room('clean')).demoCount).toBe(2);
+  });
+});
+
+describe('v2.2 ledger explorer, drift, policy presets, what-if and remediation', () => {
+  it('returns reverse-chronological ledger entries with current, superseded and historical states', async () => {
+    await reviewed();
+    const first = await audit_record_attestation(input, actor);
+    expect((await room()).entries).toEqual([
+      expect.objectContaining({ sequence: 1, issueKey: 'PAY-1', isCurrent: true, status: 'current' }),
+    ]);
+
+    issue().fields.summary = 'Edited after attestation #1';
+    const driftedCheck = await audit_check_issue(input);
+    expect(driftedCheck.attested).toBe(false);
+    expect(driftedCheck.drifted).toBe(true);
+    expect(driftedCheck.priorAttestation).toEqual(first.entry);
+
+    const driftedRoom = await room();
+    expect(driftedRoom.rows[0].drifted).toBe(true);
+    expect(driftedRoom.entries[0]).toMatchObject({
+      sequence: 1,
+      isCurrent: false,
+      status: 'superseded',
+    });
+
+    await reviewed();
+    await audit_record_attestation(input, actor);
+    const reattestedRoom = await room();
+    expect(reattestedRoom.entries.map((e) => [e.sequence, e.status])).toEqual([
+      [2, 'current'],
+      [1, 'superseded'],
+    ]);
+
+    issues.clear();
+    const historicalRoom = await room();
+    expect(historicalRoom.entries.map((e) => [e.sequence, e.status])).toEqual([
+      [2, 'historical'],
+      [1, 'superseded'],
+    ]);
+  });
+
+  it('computes controlStats and whatIfSummary accurately across seeded demo issues', async () => {
+    issues.clear();
+    const data = await room('seed');
+    expect(data.policyId).toBe('standard');
+    expect(data.controlStats).toHaveLength(4);
+    for (const stat of data.controlStats) {
+      expect(stat.passed + stat.failed).toBe(12);
+    }
+    expect(data.whatIfSummary.currentExposure).toBe(6);
+    expect(data.whatIfSummary.readyHighRiskCount).toBe(3);
+    expect(data.whatIfSummary.projectedExposure).toBe(3);
+    const strictImpact = data.whatIfSummary.presetImpacts.find((p) => p.id === 'strict')!;
+    const sandboxImpact = data.whatIfSummary.presetImpacts.find((p) => p.id === 'sandbox')!;
+    expect(strictImpact.readyCount).toBe(0);
+    expect(strictImpact.newlyBlocked).toBe(6);
+    expect(sandboxImpact.readyCount).toBeGreaterThan(data.ready);
+    expect(sandboxImpact.newlyPassing).toBeGreaterThan(0);
+  });
+
+  it('saves per-project policy presets with EDIT_ISSUES enforcement and restores default cleanly', async () => {
+    canEdit = false;
+    await expect(ui('savePolicy', 'policy', actor.accountId, undefined, { policyId: 'strict' })).rejects.toThrow(
+      'Edit Issues',
+    );
+    expect(store.has('policy:101')).toBe(false);
+
+    canEdit = true;
+    await expect(
+      ui('savePolicy', 'policy', actor.accountId, undefined, { policyId: 'unknown' }),
+    ).rejects.toThrow('Unsupported policy');
+
+    const strictRoom = await ui<Dashboard>('savePolicy', 'policy', actor.accountId, undefined, {
+      policyId: 'strict',
+    });
+    expect(store.get('policy:101')).toBe('strict');
+    expect(strictRoom.policyId).toBe('strict');
+    expect(strictRoom.rows[0].missing).toContain('Evidence');
+
+    const sandboxRoom = await ui<Dashboard>('savePolicy', 'policy', actor.accountId, undefined, {
+      policyId: 'sandbox',
+    });
+    expect(store.get('policy:101')).toBe('sandbox');
+    expect(sandboxRoom.policyId).toBe('sandbox');
+    await sign('reviewer-1');
+    expect((await audit_check_issue(input)).ready).toBe(true);
+    await expect(sign('reviewer-2')).rejects.toThrow('all required reviewers');
+
+    const resetRoom = await ui<Dashboard>('savePolicy', 'policy', actor.accountId, undefined, {
+      policyId: 'standard',
+    });
+    expect(store.has('policy:101')).toBe(false);
+    expect(resetRoom.policyId).toBe('standard');
+  });
+
+  it('enforces EDIT_ISSUES, fingerprint freshness, and non-forged updates in remediateIssue', async () => {
+    issue().fields.labels = ['payments'];
+    issue().fields.description = 'Change scope only';
+    const initial = await audit_check_issue(input);
+
+    canEdit = false;
+    await expect(
+      ui('remediateIssue', 'remediate', actor.accountId, initial.fingerprint, {
+        addRiskLabel: 'risk-high',
+        addRollbackTemplate: true,
+      }),
+    ).rejects.toThrow('Edit Issues');
+    expect(issue().fields.labels).toEqual(['payments']);
+
+    canEdit = true;
+    await expect(
+      ui('remediateIssue', 'remediate', actor.accountId, 'stale-fingerprint', {
+        addRiskLabel: 'risk-high',
+      }),
+    ).rejects.toThrow('Refresh');
+
+    const result = await ui<{ packet: Packet; applied: string[] }>(
+      'remediateIssue',
+      'remediate',
+      actor.accountId,
+      initial.fingerprint,
+      {
+        addRiskLabel: 'risk-high',
+        addRollbackTemplate: true,
+        addEvidenceTemplate: true,
+      },
+    );
+    expect(result.applied).toHaveLength(3);
+    expect(issue().fields.labels).toEqual(['payments', 'risk-high']);
+    expect(result.packet.check.risk).toBe('high');
+    expect(result.packet.check.ready).toBe(false);
+    expect(result.packet.check.missing).toEqual([
+      'Dual reviewer sign-off',
+      'Rollback plan',
+      'Evidence',
+    ]);
+    expect(store.has('reviews:1')).toBe(false);
+  });
+
+  it('preserves existing ADF description nodes when appending remediation templates', async () => {
+    issue().fields.description = {
+      type: 'doc',
+      version: 1,
+      content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Existing payment context.' }] }],
+    };
+    const initial = await audit_check_issue(input);
+    await ui('remediateIssue', 'remediate', actor.accountId, initial.fingerprint, {
+      addRollbackTemplate: true,
+    });
+    const desc = issue().fields.description as { type: string; content: { content: { text: string }[] }[] };
+    expect(desc.type).toBe('doc');
+    expect(desc.content).toHaveLength(2);
+    expect(desc.content[0].content[0].text).toBe('Existing payment context.');
+    expect(desc.content[1].content[0].text).toContain('Rollback: TBD');
+  });
+
+  it('respects project write lease in savePolicy and preserves all legacy MCP tool response fields', async () => {
+    store.set('lock:project:101', true);
+    await expect(
+      ui('savePolicy', 'policy', actor.accountId, undefined, { policyId: 'strict' }),
+    ).rejects.toThrow('in progress');
+    expect(store.has('policy:101')).toBe(false);
+    store.delete('lock:project:101');
+
+    await reviewed();
+    const gapsBefore = await audit_list_gaps(scope);
+    expect(Object.keys(gapsBefore).sort()).toEqual([
+      'gaps',
+      'highRiskUnattested',
+      'integrity',
+      'missingEvidence',
+      'projectKey',
+      'scannedCount',
+      'truncated',
+    ]);
+    const attested = await audit_record_attestation(input, actor);
+    expect(attested).toMatchObject({ message: 'Attestation recorded.' });
+    const verified = await audit_verify_chain(scope);
+    expect(Object.keys(verified).sort()).toEqual(['brokenAt', 'count', 'headHash', 'valid']);
+    const pkt = await audit_generate_packet(input);
+    expect(pkt).toMatchObject({
+      schema: 'auditgate.packet.v1',
+      drifted: false,
+      priorAttestation: null,
+    });
+    expect(pkt.verifySnippet).toContain('PAY-1-audit.json');
   });
 });

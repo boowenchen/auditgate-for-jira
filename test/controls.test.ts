@@ -1,6 +1,14 @@
 import { describe, it, expect } from 'vitest';
-import { evaluate, revision, sha256, type Issue } from '../src/controls';
-import { createEntry, empty, packet, verifyChain } from '../src/chain';
+import { createHash } from 'node:crypto';
+import {
+  buildRemediationUpdate,
+  evaluate,
+  POLICY_PRESETS,
+  revision,
+  sha256,
+  type Issue,
+} from '../src/controls';
+import { createEntry, empty, offlineVerifySnippet, packet, verifyChain } from '../src/chain';
 
 const issue: Issue = {
   id: '1',
@@ -149,5 +157,119 @@ describe('audit packets', () => {
   it('excludes invalid or stale attestations', () => {
     expect(packet(evaluate(issue), ledger).attestation).toBeNull();
     expect(packet(check, { ...ledger, status: { ...status, valid: false } }).attestation).toBeNull();
+  });
+  it('surfaces priorAttestation and drifted flag when an attested issue is edited', () => {
+    const edited = evaluate({ ...issue, fields: { ...issue.fields, summary: 'Edited post-attestation' } });
+    const driftedPacket = packet(edited, ledger, '2026-12-14T04:00:00Z');
+    expect(driftedPacket.attestation).toBeNull();
+    expect(driftedPacket.priorAttestation).toEqual(first);
+    expect(driftedPacket.drifted).toBe(true);
+    expect(driftedPacket.summary).toContain('Revision drifted');
+    const brokenPacket = packet(edited, { ...ledger, status: { ...status, valid: false } });
+    expect(brokenPacket.priorAttestation).toBeNull();
+    expect(brokenPacket.drifted).toBe(false);
+  });
+  it('emits an offline 3-line SHA-256 verifier snippet whose canonical sort matches sha256()', () => {
+    const result = packet(check, ledger, '2026-12-14T03:00:00Z');
+    expect(result.verifySnippet.split('\n')).toHaveLength(3);
+    expect(result.verifySnippet).toBe(offlineVerifySnippet('PAY-1'));
+    const canonical = (v: unknown): unknown =>
+      Array.isArray(v)
+        ? v.map(canonical)
+        : v && typeof v === 'object'
+          ? Object.fromEntries(
+              Object.keys(v as Record<string, unknown>)
+                .sort()
+                .map((k) => [k, canonical((v as Record<string, unknown>)[k])]),
+            )
+          : v;
+    const { hash, ...body } = result.attestation!;
+    const recomputed = createHash('sha256').update(JSON.stringify(canonical(body))).digest('hex');
+    expect(recomputed).toBe(hash);
+  });
+});
+
+describe('policy presets and backward compatibility', () => {
+  it('keeps standard preset revision, fingerprint, and entry hash identical to default calls', () => {
+    expect(POLICY_PRESETS.standard.policyVersion).toBe('AuditGate / Fintech change control v1');
+    expect(revision(issue, 'standard')).toBe(revision(issue));
+    const explicit = evaluate(issue, reviews, false, 'standard');
+    expect(explicit.fingerprint).toBe(check.fingerprint);
+    expect(createEntry(explicit, 'editor', empty, '2026-12-14T02:00:00Z').hash).toBe(first.hash);
+  });
+  it('enforces 32-char rollback and direct file attachment in strict preset', () => {
+    const strictReviews = { revision: revision(issue, 'strict'), approvals };
+    const strictFail = evaluate(issue, strictReviews, false, 'strict');
+    expect(strictFail.ready).toBe(false);
+    expect(strictFail.missing).toEqual(['Rollback plan', 'Evidence']);
+    const compliantStrictIssue: Issue = {
+      ...issue,
+      fields: {
+        ...issue.fields,
+        description: 'Rollback: Revert the vault key alias 12 and drain canary traffic within 2 minutes.',
+        attachment: [{ id: '900', filename: 'canary-proof.pdf' }],
+      },
+    };
+    const strictPass = evaluate(
+      compliantStrictIssue,
+      { revision: revision(compliantStrictIssue, 'strict'), approvals },
+      false,
+      'strict',
+    );
+    expect(strictPass.ready).toBe(true);
+    expect(strictPass.policyId).toBe('strict');
+  });
+  it('allows single-reviewer sign-off in sandbox preset and isolates its revision digest', () => {
+    expect(revision(issue, 'sandbox')).not.toBe(revision(issue, 'standard'));
+    const oneReviewer = { revision: revision(issue, 'sandbox'), approvals: [review('a')] };
+    const sandboxPass = evaluate(issue, oneReviewer, false, 'sandbox');
+    expect(sandboxPass.ready).toBe(true);
+    expect(sandboxPass.requiredReviewers).toBe(1);
+    expect(evaluate(issue, oneReviewer, false, 'standard').ready).toBe(false);
+  });
+});
+
+describe('guided remediation safety boundaries', () => {
+  it('appends non-passing TBD placeholders and risk label without fabricating controls or approvals', () => {
+    const incomplete: Issue = {
+      ...issue,
+      fields: {
+        ...issue.fields,
+        labels: ['payments'],
+        description: 'Initial rollout notes.',
+      },
+    };
+    const before = evaluate(incomplete);
+    const { fields, applied } = buildRemediationUpdate(incomplete, before, {
+      addRiskLabel: 'risk-high',
+      addRollbackTemplate: true,
+      addEvidenceTemplate: true,
+    });
+    expect(applied).toHaveLength(3);
+    expect(fields.labels).toEqual(['payments', 'risk-high']);
+    const updated: Issue = {
+      ...incomplete,
+      fields: {
+        ...incomplete.fields,
+        labels: fields.labels as string[],
+        description: fields.description as Issue['fields']['description'],
+      },
+    };
+    const after = evaluate(updated);
+    expect(after.risk).toBe('high');
+    expect(after.ready).toBe(false);
+    expect(after.missing).toEqual(['Dual reviewer sign-off', 'Rollback plan', 'Evidence']);
+    expect(after.approvals).toEqual([]);
+  });
+  it('refuses to add a risk label when conflicting or existing risk labels are already present', () => {
+    const conflicting: Issue = {
+      ...issue,
+      fields: { ...issue.fields, labels: ['risk-high', 'risk-low'] },
+    };
+    const currentCheck = evaluate(conflicting);
+    expect(currentCheck.hasRiskLabels).toBe(true);
+    expect(() =>
+      buildRemediationUpdate(conflicting, currentCheck, { addRiskLabel: 'risk-high' }),
+    ).toThrow('conflicting risk labels');
   });
 });

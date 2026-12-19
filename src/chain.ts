@@ -46,23 +46,41 @@ export function verifyChain(projectId: string, entries: (Entry | undefined)[], h
   return result(null);
 }
 export type Verification = ReturnType<typeof verifyChain>;
-export type Ledger = { status: Verification; latest: Map<string, Entry> };
+export type Ledger = { status: Verification; latest: Map<string, Entry>; entries?: Entry[] };
 
 export function current(check: Check, ledger: Ledger) {
   const latest = ledger.latest.get(check.issueId);
   return ledger.status.valid && latest?.fingerprint === check.fingerprint ? latest : null;
 }
 
+export function prior(check: Check, ledger: Ledger): Entry | null {
+  const latest = ledger.latest.get(check.issueId);
+  return ledger.status.valid && latest && latest.fingerprint !== check.fingerprint ? latest : null;
+}
+
+export function offlineVerifySnippet(issueKey: string) {
+  const file = `${issueKey}-audit.json`;
+  return [
+    `node -e "const fs=require('fs'),c=require('crypto'),s=v=>Array.isArray(v)?v.map(s):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,s(v[k])])):v;`,
+    `const p=JSON.parse(fs.readFileSync('${file}','utf8')),a=p.attestation??p.priorAttestation,{hash,...b}=a||{};`,
+    `console.log({entryValid:!!a&&c.createHash('sha256').update(JSON.stringify(s(b))).digest('hex')===hash,drifted:Boolean(p.drifted),headHash:p.integrity.headHash});"`,
+  ].join('\n');
+}
+
 export function packet(check: Check, ledger: Ledger, generatedAt = new Date().toISOString()) {
   const attestation = current(check, ledger);
+  const priorAttestation = prior(check, ledger);
+  const drifted = !!priorAttestation;
   const integrity = ledger.status;
   const state = !integrity.valid
     ? 'Chain broken'
     : attestation
       ? 'Attested'
-      : check.ready
-        ? 'Ready for attestation'
-        : 'Blocked';
+      : drifted
+        ? 'Revision drifted'
+        : check.ready
+          ? 'Ready for attestation'
+          : 'Blocked';
   const summary = [
     check.issueKey,
     check.demo ? 'DEMO' : check.projectKey,
@@ -80,7 +98,10 @@ export function packet(check: Check, ledger: Ledger, generatedAt = new Date().to
     summary,
     check,
     attestation,
+    priorAttestation,
+    drifted,
     integrity,
+    verifySnippet: offlineVerifySnippet(check.issueKey),
     notice:
       'Readiness evidence only. Verify the linked artifacts independently. Demo approvals are simulated.',
   };

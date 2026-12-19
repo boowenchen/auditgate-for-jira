@@ -1,6 +1,6 @@
 import { kvs } from '@forge/kvs';
 import { createEntry, empty, verifyChain, type Entry, type Head, type Ledger } from './chain';
-import type { Check, Reviews } from './controls';
+import { isPolicyId, type Check, type PolicyId, type Reviews } from './controls';
 
 // A lease outlives a synchronous invocation. Contending writers fail closed.
 export async function exclusive<T>(id: string, work: () => Promise<T>) {
@@ -39,6 +39,22 @@ export const reviewKey = (id: string) => 'reviews:' + id;
 export const reviewsFor = (ids: string[]) => readMany<Reviews>(ids.map(reviewKey));
 const headKey = (id: string) => 'head:' + id;
 const entryKey = (id: string, n: number) => `entry:${id}:${n}`;
+export const policyKey = (id: string) => 'policy:' + id;
+
+export async function readPolicy(projectId: string): Promise<PolicyId> {
+  const saved = await kvs.get<string>(policyKey(projectId));
+  return isPolicyId(saved) ? saved : 'standard';
+}
+
+export async function writePolicy(projectId: string, policyId: PolicyId): Promise<PolicyId> {
+  if (!isPolicyId(policyId)) throw new Error('Unsupported policy preset.');
+  if (policyId === 'standard') {
+    await kvs.delete(policyKey(projectId));
+    return 'standard';
+  }
+  await kvs.set(policyKey(projectId), policyId);
+  return policyId;
+}
 
 // Only schedule more KVS calls while there is time for a full verification.
 // A partial ledger must never be treated as verified or used for an append.
@@ -73,8 +89,14 @@ export async function readLedger(projectId: string): Promise<Ledger> {
     status.brokenAt = head.count + 1;
   }
   const latest = new Map<string, Entry>();
-  if (status.valid) for (const entry of entries) if (entry) latest.set(entry.issueId, entry);
-  return { status, latest };
+  const validEntries: Entry[] = [];
+  for (const entry of entries) {
+    if (entry) {
+      validEntries.push(entry);
+      if (status.valid) latest.set(entry.issueId, entry);
+    }
+  }
+  return { status, latest, entries: validEntries };
 }
 
 // Only called inside the project write lease.
